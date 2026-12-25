@@ -40,7 +40,7 @@ use carafe.app.{runtimeDispose, runtimeBlur}
 use carafe.tester.{
     testerNew, testerNewDsl, testerStep, testerFrame, testerFindTag, testerBounds, testerAriaLabel,
     testerClickTag, testerMoveTo, testerKey, testerType, testerImePreedit, testerImeCommit, testerImeSetSelection,
-    testerAdvanceMs, testerSettleAnims, testerClipboard, testerScrollFaults, testerHasDrawnText,
+    testerAdvanceMs, testerSettleAnims, testerClipboard, testerSetClipboard, testerDrag, testerScrollFaults, testerHasDrawnText,
     testerImageCount, testerActiveLayerCount, testerBaseRepaintCount
 }
 use carafe.hmr.{hmrReset, hmrSaveSnapshot, hmrLoadSnapshot}
@@ -79,7 +79,35 @@ use carafe_components.ui.{
     asyncView, checkbox, toggle, stepperInt, stepperFloat, segmented, splitPane,
     heading, mutedText, selectableText, divider, card, pressable, minHit
 }
-use carafe_components.form.{Choice, Form, tabs, choicePicker, form, choiceTag, choiceNames, hmrChoice}
+use carafe_components.form.{
+    Choice, Form, tabs, choicePicker, form, choiceTag, choiceNames, hmrChoice,
+    formField, formFieldRequired, formFieldHelper, formFieldErrorDyn, formFieldTestId,
+    passwordField, passwordInputTestId, passwordToggleTestId, passwordSyncMasked,
+    otpInput, otpLength, otpInvalid, otpOnComplete, otpTestId,
+    otpClampFocus, otpAdvanceFocus, otpRetreatFocus, otpBackspaceFocus, otpPasteNextFocus,
+    otpFilterDigits, otpApplyPaste
+}
+use carafe_components.controls.{
+    sliderClampInt, sliderSnapInt, sliderStepInt, sliderPercentInt, rangeNormalize, rangeSetLow, rangeSetHigh,
+    sliderSnapFloat, rangeNormalizeFloat, sliderKeyDelta,
+    radioOption, radioOptionDisabled, radioOptionTestId, radioGroup, radioHorizontal, radioTestId,
+    slider, sliderInt, sliderStep, sliderWidth, sliderShowValue, sliderTestId,
+    rangeSlider, rangeStep, rangeWidth, rangeShowValue, rangeTestId
+}
+use carafe_components.select.{
+    selectOption, selectOptionDisabled, selectOptionTestId,
+    selectContainsFold, filterSelectOptions,
+    select, selectClearable, selectWidth, selectTestId, selectPanelTestId,
+    combobox, comboboxWidth, comboboxSearchTestId, comboboxPanelTestId, comboboxTestId,
+    multiCombobox, multiComboboxWidth, multiComboboxSearchTestId, multiComboboxPanelTestId, multiComboboxTestId
+}
+use carafe_components.datetime.{
+    DateVal, TimeVal,
+    isLeapYear, daysInMonth, clampDateTriple, dateShiftMonth, dayOfWeekInt,
+    dateAddDays, dateInBounds, clampTimePair, timeAddMinutes, formatDateIso, formatTimeHm,
+    datePicker, dateMin, dateMax, dateTestId, datePanelTestId,
+    timePicker, timeMinuteStep, timeTestId, timePanelTestId
+}
 use carafe_components.markdown.{
     AlignLeft, AlignCenter, AlignRight,
     CalloutTip, Heading, Paragraph, Rule, Quote, Callout, ListBlock, Table, CodeBlock, Custom,
@@ -1499,6 +1527,358 @@ def testDialogsMenusAndTooltips(): Void = {
     printLn("[PASS] carafe_components.overlay (Dialog, AlertDialog, DropdownMenu roving/submenu, ContextMenu clamp, Tooltip delay)")
 }
 
+def testWave2RadioAndSliders(): Void = {
+    // Verified Slider & RangeSlider kernels
+    assert(sliderClampInt(-5, 0, 100) == 0);
+    assert(sliderClampInt(42, 0, 100) == 42);
+    assert(sliderClampInt(150, 0, 100) == 100);
+    assert(sliderSnapInt(13, 0, 100, 5) == 15);
+    assert(sliderSnapInt(12, 0, 100, 5) == 10);
+    assert(sliderSnapInt(99, 0, 100, 15) == 100);
+    assert(sliderSnapInt(5, 10, 100, 5) == 10);
+    assert(sliderStepInt(20, 0, 100, 5, 2) == 30);
+    assert(sliderStepInt(95, 0, 100, 5, 5) == 100);
+    assert(sliderStepInt(5, 0, 100, 5, -5) == 0);
+    assert(sliderPercentInt(0, 0, 100) == 0);
+    assert(sliderPercentInt(50, 0, 100) == 50);
+    assert(sliderPercentInt(100, 0, 100) == 100);
+    assert(sliderPercentInt(25, 25, 25) == 0);
+
+    let (nlo, nhi) = rangeNormalize(80, 20, 0, 100);
+    assert(nlo == 20 && nhi == 80);
+    let (l1, h1) = rangeSetLow(20, 60, 90, 0, 100);
+    assert(l1 == 60 && h1 == 60); // never crosses high
+    let (l2, h2) = rangeSetHigh(30, 70, 10, 0, 100);
+    assert(l2 == 30 && h2 == 30); // never crosses low
+    assert(sliderSnapFloat(2.4, 0.0, 10.0, 0.5) == 2.5);
+    let (flo, fhi) = rangeNormalizeFloat(9.0, 3.0, 0.0, 10.0);
+    assert(flo == 3.0 && fhi == 9.0);
+    assert(match sliderKeyDelta("ArrowRight", 0.0, 100.0, 5.0) { Some(5.0) -> true, _ -> false });
+
+    // RadioGroup vertical & horizontal with roving keyboard nav skipping disabled item
+    let planSig = signal("free");
+    let modeSig = signal(0);
+    let rT = testerNewDsl(480.0, 360.0, () ->
+        carafe.dsl.col([
+            intoView(
+                radioGroup([
+                    radioOption("free", "Free") |> radioOptionTestId("rg-free"),
+                    radioOptionDisabled("legacy", "Legacy") |> radioOptionTestId("rg-legacy"),
+                    radioOption("pro", "Pro") |> radioOptionTestId("rg-pro"),
+                ], planSig) |> radioTestId("rg-plan")
+            ),
+            intoView(
+                radioGroup([
+                    radioOption(0, "Day") |> radioOptionTestId("rg-day"),
+                    radioOption(1, "Week") |> radioOptionTestId("rg-week"),
+                ], modeSig) |> radioHorizontal |> radioTestId("rg-mode")
+            ),
+        ]) |> fillW |> pad(16.0) |> gap(12.0)
+    );
+    let _ = testerStep(rT);
+    assert(testerClickTag(rT, "rg-free"));
+    assert(get(planSig) == "free");
+    // ArrowDown skips disabled "legacy" and selects "pro"
+    testerKey(rT, "ArrowDown", false, false);
+    let _ = testerStep(rT);
+    assert(get(planSig) == "pro");
+    // Disabled item click does not select
+    let _ = testerClickTag(rT, "rg-legacy");
+    let _ = testerStep(rT);
+    assert(get(planSig) == "pro");
+    // Horizontal ArrowRight
+    assert(testerClickTag(rT, "rg-day"));
+    testerKey(rT, "ArrowRight", false, false);
+    let _ = testerStep(rT);
+    assert(get(modeSig) == 1);
+
+    // Slider & RangeSlider keyboard + pointer drag
+    let sVal = signal(20.0);
+    let sInt = signal(10);
+    let rLo = signal(20.0);
+    let rHi = signal(80.0);
+    let sT = testerNewDsl(480.0, 320.0, () ->
+        carafe.dsl.col([
+            intoView(slider(sVal, 0.0, 100.0) |> sliderStep(5.0) |> sliderWidth(220.0) |> sliderShowValue |> sliderTestId("sl-flt")),
+            intoView(sliderInt(sInt, 0, 100, 10) |> sliderWidth(220.0) |> sliderTestId("sl-int")),
+            intoView(rangeSlider(rLo, rHi, 0.0, 100.0) |> rangeStep(5.0) |> rangeWidth(220.0) |> rangeShowValue |> rangeTestId("sl-rng")),
+        ]) |> fillW |> pad(20.0) |> gap(16.0)
+    );
+    let _ = testerStep(sT);
+    let sb = testerBounds(sT, "sl-flt");
+    // Drag to far right -> clamps at 100.0
+    testerDrag(sT, sb.x + 20.0, sb.y + sb.h * 0.5, sb.x + sb.w - 2.0, sb.y + sb.h * 0.5);
+    assert(get(sVal) == 100.0);
+    // Keyboard steps
+    testerKey(sT, "ArrowLeft", false, false);
+    assert(get(sVal) == 95.0);
+    testerKey(sT, "PageDown", false, false);
+    assert(get(sVal) == 85.0);
+    testerKey(sT, "Home", false, false);
+    assert(get(sVal) == 0.0);
+    testerKey(sT, "End", false, false);
+    assert(get(sVal) == 100.0);
+
+    // Int slider quantized to step 10
+    let ib = testerBounds(sT, "sl-int");
+    testerDrag(sT, ib.x + 4.0, ib.y + ib.h * 0.5, ib.x + ib.w * 0.52, ib.y + ib.h * 0.5);
+    assert(get(sInt) % 10 == 0 && get(sInt) >= 0 && get(sInt) <= 100);
+
+    // RangeSlider maintains low <= high under extreme drags
+    let rb = testerBounds(sT, "sl-rng");
+    testerDrag(sT, rb.x + rb.w * 0.2, rb.y + rb.h * 0.5, rb.x + rb.w - 2.0, rb.y + rb.h * 0.5);
+    assert(get(rLo) <= get(rHi) && get(rLo) == get(rHi));
+
+    printLn("[PASS] carafe_components.controls (RadioGroup, Slider, SliderInt, RangeSlider verified kernels & interactions)")
+}
+
+def testWave2SelectAndCombobox(): Void = {
+    let opts = [
+        selectOption("us", "United States") |> selectOptionTestId("opt-us"),
+        selectOptionDisabled("xx", "Unavailable") |> selectOptionTestId("opt-xx"),
+        selectOption("jp", "Japan") |> selectOptionTestId("opt-jp"),
+        selectOption("de", "Germany") |> selectOptionTestId("opt-de"),
+    ];
+    assert(selectContainsFold("United States", "states"));
+    assert(!selectContainsFold("Japan", "germ"));
+    assert(std.list.listLen(filterSelectOptions(opts, "an")) == 2); // Japan, Germany
+
+    let selSig: Signal (Option String) = signal(None);
+    let comboSig: Signal (Option String) = signal(None);
+    let multiSig: Signal (List String) = signal(["us"]);
+    let scT = testerNewDsl(520.0, 480.0, () ->
+        carafe.dsl.col([
+            intoView(select(opts, selSig) |> selectClearable |> selectWidth(240.0) |> selectTestId("w2-sel") |> selectPanelTestId("w2-sel-panel")),
+            intoView(combobox(opts, comboSig) |> comboboxWidth(240.0) |> comboboxTestId("w2-cmb") |> comboboxSearchTestId("w2-cmb-q") |> comboboxPanelTestId("w2-cmb-panel")),
+            intoView(multiCombobox(opts, multiSig) |> multiComboboxWidth(240.0) |> multiComboboxTestId("w2-mcmb") |> multiComboboxSearchTestId("w2-mcmb-q") |> multiComboboxPanelTestId("w2-mcmb-panel")),
+        ]) |> fillW |> pad(20.0) |> gap(16.0)
+    );
+    let _ = testerStep(scT);
+
+    // 1. Select popover + ArrowDown skipping disabled + Enter + Clearable
+    assert(testerClickTag(scT, "w2-sel"));
+    let _ = testerSettleAnims(scT);
+    assert(match testerFindTag(scT, "w2-sel-panel") { Some(_) -> true, None -> false });
+    // Initial active = 0 ("us"), ArrowDown skips disabled(1) -> lands on 2 ("jp")
+    testerKey(scT, "ArrowDown", false, false);
+    testerKey(scT, "Enter", false, false);
+    let _ = testerSettleAnims(scT);
+    assert(get(selSig) == Some("jp"));
+    assert(testerHasDrawnText(scT, "Japan"));
+    assert(testerClickTag(scT, "w2-sel-clear"));
+    let _ = testerStep(scT);
+    assert(get(selSig) == None);
+
+    // 2. Combobox real-time search filtering & keyboard pick
+    assert(testerClickTag(scT, "w2-cmb"));
+    let _ = testerSettleAnims(scT);
+    assert(match testerFindTag(scT, "w2-cmb-panel") { Some(_) -> true, None -> false });
+    assert(testerClickTag(scT, "w2-cmb-q"));
+    testerType(scT, "germ");
+    let _ = testerStep(scT);
+    assert(testerHasDrawnText(scT, "Germany"));
+    assert(!testerHasDrawnText(scT, "Japan"));
+    assert(testerClickTag(scT, "opt-de"));
+    let _ = testerSettleAnims(scT);
+    assert(get(comboSig) == Some("de"));
+
+    // 3. MultiCombobox chip display, toggle add, chip remove, and Backspace pop
+    assert(testerHasDrawnText(scT, "United States"));
+    assert(testerClickTag(scT, "w2-mcmb"));
+    let _ = testerSettleAnims(scT);
+    assert(testerClickTag(scT, "opt-jp"));
+    let _ = testerStep(scT);
+    assert(std.list.listLen(get(multiSig)) == 2);
+    testerKey(scT, "Escape", false, false);
+    let _ = testerSettleAnims(scT);
+    assert(testerClickTag(scT, "w2-mcmb-chip-0-remove"));
+    let _ = testerStep(scT);
+    assert(get(multiSig) == ["jp"]);
+
+    printLn("[PASS] carafe_components.select (Select, Combobox filter, MultiCombobox chips & roving keyboard nav)")
+}
+
+def testWave2DateAndTimePickers(): Void = {
+    // Verified Gregorian calendar & time wrap kernels
+    assert(!isLeapYear(1900));
+    assert(isLeapYear(2000));
+    assert(isLeapYear(2024));
+    assert(!isLeapYear(2025));
+    assert(daysInMonth(2024, 2) == 29);
+    assert(daysInMonth(2025, 2) == 28);
+    assert(daysInMonth(2025, 4) == 30);
+    assert(daysInMonth(2025, 1) == 31);
+    assert(daysInMonth(2025, 12) == 31);
+
+    let (cy, cm, cd) = clampDateTriple(2025, 2, 31);
+    assert(cy == 2025 && cm == 2 && cd == 28);
+    let (ly, lm, ld) = clampDateTriple(2024, 2, 31);
+    assert(ly == 2024 && lm == 2 && ld == 29);
+
+    let (sy1, sm1) = dateShiftMonth(2025, 12, 1);
+    assert(sy1 == 2026 && sm1 == 1);
+    let (sy2, sm2) = dateShiftMonth(2025, 1, -1);
+    assert(sy2 == 2024 && sm2 == 12);
+    let (sy3, sm3) = dateShiftMonth(2024, 3, -15);
+    assert(sy3 == 2022 && sm3 == 12);
+
+    assert(dayOfWeekInt(2026, 12, 25) == 5); // Friday
+    assert(formatDateIso(dateAddDays(DateVal { year: 2024, month: 2, day: 28 }, 2)) == "2024-03-01");
+    assert(!dateInBounds(DateVal { year: 2026, month: 1, day: 1 }, Some(DateVal { year: 2026, month: 6, day: 1 }), None));
+
+    let (th1, tm1) = clampTimePair(29, -4);
+    assert(th1 == 23 && tm1 == 0);
+    let (th2, tm2) = timeAddMinutes(23, 55, 10);
+    assert(th2 == 0 && tm2 == 5);
+    let (th3, tm3) = timeAddMinutes(0, 5, -10);
+    assert(th3 == 23 && tm3 == 55);
+    assert(formatTimeHm(TimeVal { hour: 9, minute: 5 }) == "09:05");
+
+    let dateSig: Signal (Option DateVal) = signal(None);
+    let timeSig = signal(TimeVal { hour: 10, minute: 30 });
+    let today = DateVal { year: 2026, month: 12, day: 15 };
+    let dtT = testerNewDsl(520.0, 520.0, () ->
+        carafe.dsl.col([
+            intoView(
+                datePicker(dateSig, today)
+                    |> dateMin(DateVal { year: 2026, month: 12, day: 10 })
+                    |> dateMax(DateVal { year: 2026, month: 12, day: 25 })
+                    |> dateTestId("w2-dp")
+                    |> datePanelTestId("w2-dp-panel")
+            ),
+            intoView(
+                timePicker(timeSig)
+                    |> timeMinuteStep(15)
+                    |> timeTestId("w2-tp")
+                    |> timePanelTestId("w2-tp-panel")
+            ),
+        ]) |> fillW |> pad(20.0) |> gap(16.0)
+    );
+    let _ = testerStep(dtT);
+
+    // DatePicker: open, out-of-range day blocked, valid day commits, month nav cross-year
+    assert(testerClickTag(dtT, "w2-dp"));
+    let _ = testerSettleAnims(dtT);
+    assert(testerHasDrawnText(dtT, "December 2026"));
+    let _ = testerClickTag(dtT, "w2-dp-panel-day-5"); // below min (10)
+    let _ = testerStep(dtT);
+    assert(get(dateSig) == None);
+    assert(testerClickTag(dtT, "w2-dp-panel-next-month"));
+    let _ = testerStep(dtT);
+    assert(testerHasDrawnText(dtT, "January 2027"));
+    assert(testerClickTag(dtT, "w2-dp-panel-prev-month"));
+    let _ = testerStep(dtT);
+    assert(testerClickTag(dtT, "w2-dp-panel-day-20"));
+    let _ = testerSettleAnims(dtT);
+    assert(get(dateSig) == Some(DateVal { year: 2026, month: 12, day: 20 }));
+    assert(testerHasDrawnText(dtT, "2026-12-20"));
+
+    // TimePicker: open, increment hour & minute, preset
+    assert(testerClickTag(dtT, "w2-tp"));
+    let _ = testerSettleAnims(dtT);
+    assert(testerClickTag(dtT, "w2-tp-panel-hour-inc"));
+    assert(testerClickTag(dtT, "w2-tp-panel-min-inc"));
+    let _ = testerStep(dtT);
+    assert(get(timeSig) == TimeVal { hour: 11, minute: 45 });
+    assert(testerClickTag(dtT, "w2-tp-panel-preset-0900"));
+    let _ = testerStep(dtT);
+    assert(get(timeSig) == TimeVal { hour: 9, minute: 0 });
+    testerKey(dtT, "Escape", false, false);
+    let _ = testerSettleAnims(dtT);
+    assert(testerHasDrawnText(dtT, "09:00"));
+
+    printLn("[PASS] carafe_components.datetime (DatePicker, TimePicker verified Gregorian/time kernels & interactions)")
+}
+
+def testWave2FormFieldPasswordOtp(): Void = {
+    // Password mask reconciliation pure tests
+    assert(passwordSyncMasked("", "a") == "a");
+    assert(passwordSyncMasked("ab", "••c") == "abc");
+    assert(passwordSyncMasked("abc", "••") == "ab");
+    assert(passwordSyncMasked("abcd", "•X••") == "aXcd");
+    assert(passwordSyncMasked("secret", "") == "");
+
+    // Verified OTP kernels
+    assert(otpClampFocus(-2, 6) == 0);
+    assert(otpClampFocus(9, 6) == 5);
+    assert(otpAdvanceFocus(2, 6) == 3);
+    assert(otpAdvanceFocus(5, 6) == 5);
+    assert(otpRetreatFocus(3, 6) == 2);
+    assert(otpRetreatFocus(0, 6) == 0);
+    assert(otpBackspaceFocus(3, 6, true) == 3);
+    assert(otpBackspaceFocus(3, 6, false) == 2);
+    assert(otpBackspaceFocus(0, 6, false) == 0);
+    assert(otpPasteNextFocus(1, 6, 3) == 4);
+    assert(otpPasteNextFocus(4, 6, 5) == 5);
+    assert(otpFilterDigits("12a-34b5678", 6) == "123456");
+    let (pc, pf) = otpApplyPaste("", 0, 6, "48-15-16");
+    assert(pc == "481516" && pf == 5);
+
+    let errSig = signal("");
+    let pwSig = signal("s3cr3t");
+    let otpSig = signal("");
+    let completed = cell "";
+    let fT = testerNewDsl(480.0, 420.0, () ->
+        carafe.dsl.col([
+            intoView(
+                formField("Password", intoView(
+                    passwordField(pwSig, "Enter password")
+                        |> passwordInputTestId("w2-pw-in")
+                        |> passwordToggleTestId("w2-pw-tog")
+                ))
+                    |> formFieldRequired
+                    |> formFieldHelper("At least 8 characters")
+                    |> formFieldErrorDyn(() -> get(errSig))
+                    |> formFieldTestId("w2-ff")
+            ),
+            intoView(
+                otpInput(otpSig)
+                    |> otpLength(6)
+                    |> otpInvalid(() -> strLen(get(errSig)) > 0)
+                    |> otpOnComplete(code -> { completed <- code })
+                    |> otpTestId("w2-otp")
+            ),
+        ]) |> fillW |> pad(20.0) |> gap(16.0)
+    );
+    let _ = testerStep(fT);
+
+    // FormField helper -> error switches ariaInvalid & renders error message
+    assert(testerHasDrawnText(fT, "Password"));
+    assert(testerHasDrawnText(fT, "*"));
+    assert(testerHasDrawnText(fT, "At least 8 characters"));
+    errSig := "Too short";
+    let _ = testerStep(fT);
+    assert(testerHasDrawnText(fT, "Too short"));
+    assert(strContains(testerAriaLabel(fT, "w2-otp"), "invalid"));
+    errSig := "";
+    let _ = testerStep(fT);
+
+    // PasswordField starts masked and toggles to revealed
+    assert(!testerHasDrawnText(fT, "s3cr3t"));
+    assert(testerClickTag(fT, "w2-pw-tog"));
+    let _ = testerStep(fT);
+    assert(testerHasDrawnText(fT, "s3cr3t"));
+    assert(testerClickTag(fT, "w2-pw-tog"));
+    let _ = testerStep(fT);
+    assert(!testerHasDrawnText(fT, "s3cr3t"));
+
+    // OTPInput typing advances, backspace clears/retreats, Cmd+V pastes & completes
+    assert(testerClickTag(fT, "w2-otp-slot-0"));
+    testerKey(fT, "1", false, false);
+    testerKey(fT, "2", false, false);
+    assert(get(otpSig) == "12");
+    testerKey(fT, "Backspace", false, false); // slot 2 is empty -> retreats to 1 & clears '2'
+    assert(get(otpSig) == "1");
+    testerSetClipboard(fT, "987654");
+    assert(testerClickTag(fT, "w2-otp-slot-0"));
+    testerKey(fT, "v", false, true);
+    let _ = testerStep(fT);
+    assert(get(otpSig) == "987654");
+    assert(@completed == "987654");
+
+    printLn("[PASS] carafe_components.form Wave 2 (FormField, PasswordField mask/toggle, OTPInput verified focus/paste/backspace)")
+}
+
 def main(): Void = {
     testGenericTabsAndForm();
     testVectorIcons();
@@ -1510,5 +1890,9 @@ def main(): Void = {
     testA11yAndRovingNavigation();
     testFeedbackQuartet();
     testDialogsMenusAndTooltips();
+    testWave2RadioAndSliders();
+    testWave2SelectAndCombobox();
+    testWave2DateAndTimePickers();
+    testWave2FormFieldPasswordOtp();
     printLn("ALL carafe_components tests passed.")
 }

@@ -12,7 +12,8 @@ pub use carafe_components.icon.{
     iconCopy, iconEdit, iconTrash, iconPaperclip, iconFile, iconFolder, iconDownload, iconUpload,
     iconImage, iconLink, iconCode, iconTerminal,
     iconSettings, iconBell, iconClock, iconSun, iconMoon, iconMessage, iconSparkles,
-    iconInfo, iconAlertCircle, iconCheckCircle, iconSidebar, iconArchive, iconPin
+    iconInfo, iconAlertCircle, iconCheckCircle, iconSidebar, iconArchive, iconPin,
+    iconEye, iconEyeOff, iconCalendar
 }
 pub use carafe_components.theme.{
     Theme, ThemeColors, ThemeSurfaces, ThemeFloating, ThemeMetrics, ThemeTypography, ThemeMotion, ThemeStyle,
@@ -50,7 +51,36 @@ pub use carafe_components.chart.{
     ChartSeries, ChartItem, ScatterPoint, ScatterSeries, chartToneColor,
     sparkline, barChart, hbarChart, lineChart, areaChart, donutChart, scatterChart
 }
-pub use carafe_components.form.{Choice, Form, FormVal, tabs, choicePicker, form, choiceTag, choiceNames, hmrChoice}
+pub use carafe_components.form.{
+    Choice, Form, FormVal, tabs, choicePicker, form, choiceTag, choiceNames, hmrChoice,
+    FormFieldSpec, formField, formFieldLabel, formFieldRequired, formFieldHelper, formFieldHelperDyn, formFieldError, formFieldErrorDyn, formFieldTestId,
+    PasswordFieldSpec, passwordField, passwordFieldDyn, passwordShowToggle, passwordRevealed, passwordFieldStyle, passwordSubmitOnEnter, passwordOnSubmit, passwordFocus, passwordInputTestId, passwordToggleTestId, passwordSyncMasked,
+    OTPInputSpec, otpInput, otpLength, otpInvalid, otpMask, otpOnComplete, otpTestId,
+    otpClampFocus, otpAdvanceFocus, otpRetreatFocus, otpBackspaceFocus, otpPasteNextFocus, otpFilterDigits, otpApplyPaste
+}
+pub use carafe_components.controls.{
+    sliderClampInt, sliderSnapInt, sliderStepInt, sliderPercentInt, rangeNormalize, rangeSetLow, rangeSetHigh,
+    sliderSnapFloat, sliderRatioFloat, rangeNormalizeFloat, sliderKeyDelta,
+    RadioOption, radioOption, radioOptionDisabled, radioOptionDesc, radioOptionTestId,
+    RadioGroupSpec, radioGroup, radioGroupOn, radioOrientation, radioHorizontal, radioVertical, radioGap, radioAriaLabel, radioTestId,
+    SliderSpec, slider, sliderInt, sliderOn, sliderStep, sliderWidth, sliderShowValue, sliderAriaLabel, sliderTestId,
+    RangeSliderSpec, rangeSlider, rangeStep, rangeWidth, rangeShowValue, rangeAriaLabel, rangeTestId
+}
+pub use carafe_components.select.{
+    SelectOption, selectOption, selectOptionDisabled, selectOptionDesc, selectOptionTestId,
+    selectContainsFold, filterSelectOptions,
+    SelectSpec, select, selectOn, selectPlaceholder, selectClearable, selectWidth, selectAlign, selectInvalid, selectAriaLabel, selectTestId, selectPanelTestId,
+    ComboboxSpec, combobox, comboboxOn, comboboxPlaceholder, comboboxSearchPlaceholder, comboboxEmptyText, comboboxWidth, comboboxInvalid, comboboxTestId, comboboxSearchTestId, comboboxPanelTestId,
+    MultiComboboxSpec, multiCombobox, multiComboboxPlaceholder, multiComboboxSearchPlaceholder, multiComboboxEmptyText, multiComboboxWidth, multiComboboxInvalid, multiComboboxTestId, multiComboboxSearchTestId, multiComboboxPanelTestId
+}
+pub use carafe_components.datetime.{
+    DateVal, TimeVal,
+    isLeapYear, daysInMonth, clampDateTriple, dateShiftMonth, dayOfWeekInt,
+    clampDate, dateCompare, dateInBounds, dateClampBounds, dateAddDays,
+    clampTimePair, timeAddMinutes, clampTime, formatDateIso, formatTimeHm,
+    DatePickerSpec, datePicker, dateMin, dateMax, datePlaceholder, dateInvalid, dateAriaLabel, dateTestId, datePanelTestId,
+    TimePickerSpec, timePicker, timeMinuteStep, timeInvalid, timeAriaLabel, timeTestId, timePanelTestId
+}
 pub use carafe_components.ui.{
     IntoView, intoView, VariantTarget, SizeTarget, DisableTarget, LoadingTarget, AriaTarget,
     primary, subtle, ghost, danger, sm, md, lg, disabled, disabledVal, loading, loadingVal, ariaLabelOf,

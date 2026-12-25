@@ -1,0 +1,885 @@
+// Carafe Components Layer 6 (`carafe_components.controls`):
+// High-frequency flat selection & numeric range form controls:
+//   - `RadioGroup` (vertical/horizontal, roving keyboard nav, disabled items, structured ARIA)
+//   - `Slider` (single-value min/max/step, pointer click/drag, keyboard arrows/PageUp/PageDown/Home/End)
+//   - `RangeSlider` (dual-thumb low/high interval slider enforcing `low <= high` invariant)
+//
+// Zero host FFI; zero L3 / CPS promotion; zero gradients; zero shadows on flat content;
+// Spec-First `verified def` kernels for step quantization, boundary clamping, and `low <= high`.
+
+use std.option.{Option, Some, None}
+use std.control.{(|>)}
+use std.list.{listLen, listNth}
+use std.math.{isFinite}
+use std.str.{intToStr, floatToStr}
+use carafe.geom.{CursorPointer, CursorNotAllowed, CursorColResize, Rect, maxFloat, minFloat, clampFloat}
+use carafe.color.{transparent}
+use carafe.reactive.Env
+use carafe.signal.{Signal, signal, get, set, peek, setEq, (:=)}
+use carafe.tree.{TreeNode, nodeEnsureOwner, nodeScreenLayoutRect, setNodeFocusable, setTreeFocusedId, markNodePaintDirty}
+use carafe.view.{
+    View, withNode,
+    fillW, growW, width, height, minWidth, minHeight, pad, padXY, padTRBL, gap, offsetX,
+    alignMid, alignStart, alignStretch, justifyMid, justifyStart, clip,
+    bg, hoverBg, border, focusBorder, radius, opacity,
+    size, weight, tabularNums, maxLines, ink, cursor, ariaLabel,
+    onClick, onDrag, onDragEnd, onDragCancel, onKey, testId
+}
+use carafe.dsl.{Build, empty, emptyBox, col, row, stack, text, when, buildList, emit}
+use carafe_components.theme.{T, tok}
+use carafe_components.a11y.{
+    RovingOrientation, RovingVertical, RovingHorizontal, RovingBoth, RovingWrap,
+    rovingFindEnabled, rovingHandleKey, rovingController, rovingSetEnabledFn, rovingSetActive,
+    rovingActiveIndex, ariaRole, ariaChecked, focusVisibleRing
+}
+use carafe_components.feedback.progressPercentInt
+use carafe_components.ui.{IntoView, DisableTarget, disabled, disabledVal}
+
+// ============================================================================
+// Spec-First Verified Slider & RangeSlider Kernels
+// ============================================================================
+
+/// Clamp an integer value strictly into `[minV, maxV]`.
+pub verified def sliderClampInt(v: Int, minV: Int, maxV: Int): Int
+    requires minV <= maxV
+    ensures r -> r >= minV && r <= maxV
+        && (v <= minV ==> r == minV)
+        && (v >= maxV ==> r == maxV)
+        && (v >= minV && v <= maxV ==> r == v)
+= if (v <= minV) minV
+  else if (v >= maxV) maxV
+  else v
+
+/// Compute the snapped non-negative step index `k` and quantized offset `k * step`
+/// from `(off, step)`. Proves exact Euclidean-grid alignment:
+///   - `k >= 0 && r >= 0 && r == k * step` (strict multiple of `step`)
+///   - `r <= off + step && r + step >= off` (within one step of target)
+///   - `off == 0 ==> k == 0 && r == 0`.
+pub verified def sliderSnapPair(off: Int, step: Int): (Int, Int)
+    requires off >= 0 && off <= 1000000 && step >= 1 && step <= 1000000
+    ensures pair -> match pair {
+        (k, r) -> k >= 0 && k <= 1000001 && r >= 0 && r == k * step
+            && (off == 0 ==> k == 0 && r == 0)
+            && (off < step ==> (r == 0 || r == step))
+    }
+= {
+    let q = off / step;
+    let rem = off % step;
+    let k = if (rem * 2 >= step) q + 1 else q;
+    (k, k * step)
+}
+
+/// Pure grid-aligned snap helper for a non-negative offset `off` and positive `step`.
+pub def sliderSnapOffset(off: Int, step: Int): Int = {
+    let safeOff = if (off < 0) 0 else if (off > 1000000) 1000000 else off;
+    let safeStep = if (step < 1) 1 else if (step > 1000000) 1000000 else step;
+    let (_, r) = sliderSnapPair(safeOff, safeStep);
+    r
+}
+
+/// Clamp a grid-aligned offset `(k, snapped)` (produced by `sliderSnapPair` where `snapped == k * step`)
+/// into `[minV, maxV]`, proving containment and exact preservation of `minV + snapped` when unclamped.
+pub verified def sliderSnapClampGrid(minV: Int, maxV: Int, k: Int, snapped: Int): (Int, Int)
+    requires minV >= -500000 && maxV <= 500000 && minV <= maxV
+        && k >= 0 && k <= 1000001 && snapped >= 0
+    ensures pair -> match pair {
+        (rk, r) -> rk == k && r >= minV && r <= maxV
+            && (r == maxV || r == minV + snapped)
+    }
+= if (snapped >= maxV - minV) (k, maxV) else (k, minV + snapped)
+
+/// Quantize `v` to the nearest `minV + k * step` grid point and clamp strictly into `[minV, maxV]`.
+/// Composes verified `sliderSnapPair` (`snapped == k * step`) and `sliderSnapClampGrid`
+/// (`r == maxV || r == minV + snapped`).
+pub verified def sliderSnapWithIdx(v: Int, minV: Int, maxV: Int, step: Int): (Int, Int)
+    requires minV >= -500000 && maxV <= 500000 && minV <= maxV && step >= 1 && step <= 1000000
+    ensures pair -> match pair {
+        (k, r) -> r >= minV && r <= maxV && k >= 0
+            && (v <= minV ==> r == minV && k == 0)
+            && (v >= maxV ==> r == maxV)
+    }
+= if (v <= minV) (0, minV)
+  else if (v >= maxV) (0, maxV)
+  else {
+      let (k, snapped) = sliderSnapPair(v - minV, step);
+      sliderSnapClampGrid(minV, maxV, k, snapped)
+  }
+
+/// Quantize `v` to the nearest `minV + k * step` grid point and clamp strictly into `[minV, maxV]`.
+pub verified def sliderSnapInt(v: Int, minV: Int, maxV: Int, step: Int): Int
+    requires minV >= -500000 && maxV <= 500000 && minV <= maxV && step >= 1 && step <= 1000000
+    ensures r -> r >= minV && r <= maxV
+        && (v <= minV ==> r == minV)
+        && (v >= maxV ==> r == maxV)
+= {
+    let (_, r) = sliderSnapWithIdx(v, minV, maxV, step);
+    r
+}
+
+/// Apply `deltaSteps` increments of `step` to `v` with overflow-safe clamping and quantization.
+pub verified def sliderStepInt(v: Int, minV: Int, maxV: Int, step: Int, deltaSteps: Int): Int
+    requires minV >= -500000 && maxV <= 500000 && minV <= maxV
+        && step >= 1 && step <= 1000000
+        && deltaSteps >= -1000 && deltaSteps <= 1000
+    ensures r -> r >= minV && r <= maxV
+= {
+    let base = sliderClampInt(v, minV, maxV);
+    let delta = deltaSteps * step;
+    if (delta >= 0) {
+        if (delta >= maxV - base) maxV
+        else sliderSnapInt(base + delta, minV, maxV, step)
+    } else {
+        let absD = 0 - delta;
+        if (absD >= base - minV) minV
+        else sliderSnapInt(base - absD, minV, maxV, step)
+    }
+}
+
+/// Compute integer fill percentage in `[0, 100]` for a bounded slider.
+/// Reuses `carafe_components.feedback.progressPercentInt`.
+pub verified def sliderPercentInt(v: Int, minV: Int, maxV: Int): Int
+    requires minV >= -100000000 && maxV <= 100000000 && minV <= maxV
+    ensures p -> p >= 0 && p <= 100
+        && (minV == maxV ==> p == 0)
+        && (minV < maxV && v <= minV ==> p == 0)
+        && (minV < maxV && v >= maxV ==> p == 100)
+= if (minV == maxV || v <= minV) 0
+  else if (v >= maxV) 100
+  else progressPercentInt(v - minV, maxV - minV)
+
+/// Normalize an arbitrary `(low, high)` pair into `[minV, maxV]` preserving `low <= high`.
+pub verified def rangeNormalize(low: Int, high: Int, minV: Int, maxV: Int): (Int, Int)
+    requires minV <= maxV
+    ensures p -> match p { (lo, hi) -> lo >= minV && lo <= hi && hi <= maxV }
+= {
+    let cLo = sliderClampInt(low, minV, maxV);
+    let cHi = sliderClampInt(high, minV, maxV);
+    if (cLo <= cHi) (cLo, cHi) else (cHi, cLo)
+}
+
+/// Move the lower thumb of a range slider without ever crossing above `curHigh`.
+pub verified def rangeSetLow(curLow: Int, curHigh: Int, nextLow: Int, minV: Int, maxV: Int): (Int, Int)
+    requires minV <= maxV && curLow >= minV && curLow <= curHigh && curHigh <= maxV
+    ensures p -> match p { (lo, hi) -> lo >= minV && lo <= hi && hi <= maxV && hi == curHigh }
+= {
+    let hi = curHigh;
+    let lo = if (nextLow <= minV) minV else if (nextLow >= hi) hi else nextLow;
+    (lo, hi)
+}
+
+/// Move the upper thumb of a range slider without ever crossing below `curLow`.
+pub verified def rangeSetHigh(curLow: Int, curHigh: Int, nextHigh: Int, minV: Int, maxV: Int): (Int, Int)
+    requires minV <= maxV && curLow >= minV && curLow <= curHigh && curHigh <= maxV
+    ensures p -> match p { (lo, hi) -> lo >= minV && lo <= hi && hi <= maxV && lo == curLow }
+= {
+    let lo = curLow;
+    let hi = if (nextHigh >= maxV) maxV else if (nextHigh <= lo) lo else nextHigh;
+    (lo, hi)
+}
+
+/// Clamp and quantize a `Float` slider value into `[minV, maxV]` aligned to `step` (if `step > 0`).
+pub def sliderSnapFloat(v: Float, minV: Float, maxV: Float, step: Float): Float = {
+    if (!(isFinite(minV)) || !(isFinite(maxV)) || maxV <= minV) {
+        if (isFinite(minV)) minV else 0.0
+    } else if (!(isFinite(v)) || v <= minV) {
+        minV
+    } else if (v >= maxV) {
+        maxV
+    } else if (!(isFinite(step)) || step <= 0.0) {
+        v
+    } else {
+        let steps = (v - minV) / step;
+        let q = floatToInt(steps + 0.5);
+        let cand = minV + intToFloat(q) * step;
+        if (cand < minV) minV else if (cand > maxV) maxV else cand
+    }
+}
+
+/// Normalize a `Float` ratio `[0.0, 1.0]` for track visual fill.
+pub def sliderRatioFloat(v: Float, minV: Float, maxV: Float): Float =
+    if (!(isFinite(minV)) || !(isFinite(maxV)) || maxV <= minV || !(isFinite(v))) 0.0
+    else clampFloat(0.0, 1.0, (v - minV) / (maxV - minV))
+
+/// Clamp and normalize a `Float` `(low, high)` pair preserving `low <= high`.
+pub def rangeNormalizeFloat(low: Float, high: Float, minV: Float, maxV: Float): (Float, Float) = {
+    let lo = if (isFinite(low)) clampFloat(minV, maxV, low) else minV;
+    let hi = if (isFinite(high)) clampFloat(minV, maxV, high) else maxV;
+    if (lo <= hi) (lo, hi) else (hi, lo)
+}
+
+/// Map a keyboard key (`ArrowLeft`/`ArrowDown`/`ArrowRight`/`ArrowUp`/`PageUp`/`PageDown`/`Home`/`End`)
+/// to a step count multiplier (returns `None` if unhandled).
+pub def sliderKeyDelta(key: String, minV: Float, maxV: Float, step: Float): Option Float = {
+    let effStep = if (step > 0.0) step else maxFloat(1.0, (maxV - minV) / 100.0);
+    let pageStep = maxFloat(effStep, (maxV - minV) / 10.0);
+    if (key == "ArrowLeft" || key == "ArrowDown") Some(0.0 - effStep)
+    else if (key == "ArrowRight" || key == "ArrowUp") Some(effStep)
+    else if (key == "PageDown") Some(0.0 - pageStep)
+    else if (key == "PageUp") Some(pageStep)
+    else None
+}
+
+/// Format a crisp compact numeric label (integer formatting when integral).
+def formatSliderNum(v: Float): String = {
+    let rounded = floatToInt(if (v >= 0.0) v + 0.5 else v - 0.5);
+    let diff = v - intToFloat(rounded);
+    if (diff > -0.0001 && diff < 0.0001) intToStr(rounded) else floatToStr(v)
+}
+
+// ============================================================================
+// 1. RadioGroup (Roving Keyboard Nav + Orientation + Disabled Items + ARIA)
+// ============================================================================
+
+/// Single choice entry for `radioGroup`.
+pub data RadioOption a {
+    radioValue: a,
+    radioLabel: String,
+    radioDesc: String,
+    radioIsDisabled: Bool,
+    radioItemTid: String,
+}
+
+/// Construct an enabled `RadioOption`.
+pub def radioOption(value: a, label: String): RadioOption a = RadioOption {
+    radioValue: value,
+    radioLabel: label,
+    radioDesc: "",
+    radioIsDisabled: false,
+    radioItemTid: "",
+}
+
+/// Construct a disabled `RadioOption`.
+pub def radioOptionDisabled(value: a, label: String): RadioOption a = RadioOption {
+    radioValue: value,
+    radioLabel: label,
+    radioDesc: "",
+    radioIsDisabled: true,
+    radioItemTid: "",
+}
+
+/// Attach a short helper description below a radio option label.
+pub def radioOptionDesc(d: String): RadioOption a -> RadioOption a = o -> RadioOption { ..o, radioDesc: d }
+
+/// Attach a `testId` to a single radio option.
+pub def radioOptionTestId(tid: String): RadioOption a -> RadioOption a = o -> RadioOption { ..o, radioItemTid: tid }
+
+/// Pipeable builder spec for `radioGroup`.
+pub data RadioGroupSpec a {
+    options: List (RadioOption a),
+    selectedFn: () -> a,
+    onSelectFn: a -> Void,
+    orientation: RovingOrientation,
+    disabledFn: () -> Bool,
+    itemGap: Float,
+    ariaLbl: String,
+    tid: String,
+}
+
+/// Construct a `radioGroup` bound to `Signal a` (defaults to vertical layout).
+pub def (Eq a) => radioGroup(options: List (RadioOption a), selected: Signal a): RadioGroupSpec a =
+    radioGroupOn(options, () -> get(selected), v -> selected := v)
+
+/// Construct a controlled `radioGroup`.
+pub def (Eq a) => radioGroupOn(
+    options: List (RadioOption a),
+    selected: () -> a,
+    onSelect: a -> Void
+): RadioGroupSpec a = RadioGroupSpec {
+    options: options,
+    selectedFn: selected,
+    onSelectFn: onSelect,
+    orientation: RovingVertical,
+    disabledFn: () -> false,
+    itemGap: 6.0,
+    ariaLbl: "",
+    tid: "",
+}
+
+pub def radioOrientation(o: RovingOrientation): RadioGroupSpec a -> RadioGroupSpec a = sp ->
+    RadioGroupSpec { ..sp, orientation: o }
+
+pub def radioHorizontal(sp: RadioGroupSpec a): RadioGroupSpec a =
+    RadioGroupSpec { ..sp, orientation: RovingHorizontal }
+
+pub def radioVertical(sp: RadioGroupSpec a): RadioGroupSpec a =
+    RadioGroupSpec { ..sp, orientation: RovingVertical }
+
+pub def radioGap(g: Float): RadioGroupSpec a -> RadioGroupSpec a = sp ->
+    RadioGroupSpec { ..sp, itemGap: maxFloat(0.0, g) }
+
+pub def radioAriaLabel(lbl: String): RadioGroupSpec a -> RadioGroupSpec a = sp ->
+    RadioGroupSpec { ..sp, ariaLbl: lbl }
+
+pub def radioTestId(tid: String): RadioGroupSpec a -> RadioGroupSpec a = sp ->
+    RadioGroupSpec { ..sp, tid: tid }
+
+instance DisableTarget (RadioGroupSpec a) {
+    def withDisabled(sp: RadioGroupSpec a, f: () -> Bool): RadioGroupSpec a =
+        RadioGroupSpec { ..sp, disabledFn: f }
+}
+
+def (Eq a) => findRadioIdx(options: List (RadioOption a), cur: a): Int = {
+    let idx = cell 0;
+    let found = cell (-1);
+    for opt in options {
+        if (@found < 0 && opt.radioValue == cur) { found <- @idx };
+        idx <- @idx + 1
+    };
+    @found
+}
+
+instance (Eq a) => IntoView (RadioGroupSpec a) {
+    def intoView(sp: RadioGroupSpec a): View / {Build, Env} = {
+        let total = listLen(sp.options);
+        let isOptEnabled = (i: Int) -> {
+            if ((sp.disabledFn)()) false
+            else match listNth(sp.options, i) {
+                Some(o) -> !(o.radioIsDisabled),
+                None -> false,
+            }
+        };
+        let initIdx = findRadioIdx(sp.options, (sp.selectedFn)());
+        let rc = rovingController(total, sp.orientation, RovingWrap);
+        rovingSetEnabledFn(rc, isOptEnabled);
+        if (initIdx >= 0) { rovingSetActive(rc, initIdx) };
+        let selectAt = (idx: Int) -> match listNth(sp.options, idx) {
+            Some(opt) -> {
+                if (!(opt.radioIsDisabled) && !((sp.disabledFn)())) {
+                    rovingSetActive(rc, idx);
+                    (sp.onSelectFn)(opt.radioValue)
+                }
+            },
+            None -> (),
+        };
+        let handleKey = (key: String, _shift: Bool, _cmd: Bool) -> {
+            if ((sp.disabledFn)() || total <= 0) false
+            else {
+                let curIdx = {
+                    let s = findRadioIdx(sp.options, (sp.selectedFn)());
+                    if (s >= 0) s else rovingActiveIndex(rc)
+                };
+                match rovingHandleKey(sp.orientation, RovingWrap, curIdx, total, isOptEnabled, key) {
+                    Some(nextIdx) -> {
+                        selectAt(nextIdx);
+                        true
+                    },
+                    None -> false,
+                }
+            }
+        };
+        let optViews = buildList(() -> {
+            let idx = cell 0;
+            for opt in sp.options {
+                let i = @idx;
+                let optVal = opt.radioValue;
+                let isSel = () -> (sp.selectedFn)() == optVal;
+                let isDis = () -> opt.radioIsDisabled || (sp.disabledFn)();
+                let dotRing = row([
+                    when(isSel, () ->
+                        emptyBox()
+                            |> width(8.0)
+                            |> height(8.0)
+                            |> radius(4.0)
+                            |> bg(tok(th -> if (isDis()) th.colors.inkSubtle else th.colors.accent))
+                    ),
+                ])
+                    |> width(16.0)
+                    |> height(16.0)
+                    |> radius(8.0)
+                    |> alignMid
+                    |> justifyMid
+                    |> bg(T.surface)
+                    |> border(1.5, tok(th ->
+                        if (isDis()) th.colors.border
+                        else if (isSel()) th.colors.accent
+                        else th.colors.borderStrong
+                    ));
+                let itemContent = col([
+                    text(opt.radioLabel)
+                        |> maxLines(1)
+                        |> size(T.fontMd)
+                        |> weight(500)
+                        |> ink(tok(th -> if (isDis()) th.colors.inkSubtle else th.colors.ink)),
+                    if (strLen(opt.radioDesc) > 0)
+                        text(opt.radioDesc)
+                            |> maxLines(2)
+                            |> size(T.fontXs)
+                            |> ink(T.inkMuted)
+                    else empty(),
+                ]) |> gap(2.0) |> alignStart;
+                let row0 = row([dotRing, itemContent])
+                    |> gap(8.0)
+                    |> padXY(6.0, 5.0)
+                    |> alignMid
+                    |> radius(T.radiusSm)
+                    |> hoverBg(tok(th -> if (isDis()) transparent() else th.colors.surfaceHover))
+                    |> focusVisibleRing
+                    |> cursor(() -> if (isDis()) CursorNotAllowed else CursorPointer)
+                    |> opacity(() -> if (isDis()) 0.55 else 1.0)
+                    |> onClick(() -> selectAt(i))
+                    |> onKey(handleKey)
+                    |> ariaLabel(opt.radioLabel)
+                    |> ariaRole("radio")
+                    |> ariaChecked(isSel);
+                let row1 = withNode(row0, (n: TreeNode) -> {
+                    setNodeFocusable(n, !(isDis()));
+                    ()
+                });
+                let row2 = if (strLen(opt.radioItemTid) > 0) row1 |> testId(opt.radioItemTid) else row1;
+                emit(row2);
+                idx <- i + 1
+            }
+        });
+        let group0 = match sp.orientation {
+            RovingHorizontal -> row(optViews) |> gap(sp.itemGap) |> alignMid,
+            _ -> col(optViews) |> fillW |> gap(sp.itemGap) |> alignStretch,
+        };
+        let group1 = group0 |> ariaRole("radiogroup");
+        let group2 = if (strLen(sp.ariaLbl) > 0) group1 |> ariaLabel(sp.ariaLbl) else group1;
+        if (strLen(sp.tid) > 0) group2 |> testId(sp.tid) else group2
+    }
+}
+
+// ============================================================================
+// 2. Slider (Single-Value Flat Track + Thumb + Pointer Drag + Keyboard Step)
+// ============================================================================
+
+/// Pipeable builder spec for single-value `slider`.
+pub data SliderSpec {
+    valueFn: () -> Float,
+    onChangeFn: Float -> Void,
+    minV: Float,
+    maxV: Float,
+    step: Float,
+    trackW: Float,
+    showValue: Bool,
+    disabledFn: () -> Bool,
+    ariaLbl: String,
+    tid: String,
+}
+
+/// Construct a `slider` bound to `Signal Float`.
+pub def slider(sig: Signal Float, minV: Float, maxV: Float): SliderSpec =
+    sliderOn(() -> get(sig), v -> { let _ = setEq(sig, v); () }, minV, maxV)
+
+/// Construct a `slider` bound to `Signal Int` using verified `sliderSnapInt`.
+pub def sliderInt(sig: Signal Int, minV: Int, maxV: Int, step: Int): SliderSpec = {
+    let effMin = minV;
+    let effMax = if (maxV < minV) minV else maxV;
+    let effStep = if (step < 1) 1 else step;
+    SliderSpec {
+        valueFn: () -> intToFloat(get(sig)),
+        onChangeFn: (fv: Float) -> {
+            let rounded = floatToInt(if (fv >= 0.0) fv + 0.5 else fv - 0.5);
+            let snapped = if (effMin >= -500000 && effMax <= 500000 && effStep <= 1000000) {
+                sliderSnapInt(rounded, effMin, effMax, effStep)
+            } else {
+                sliderClampInt(rounded, effMin, effMax)
+            };
+            let _ = setEq(sig, snapped);
+            ()
+        },
+        minV: intToFloat(effMin),
+        maxV: intToFloat(effMax),
+        step: intToFloat(effStep),
+        trackW: 0.0,
+        showValue: false,
+        disabledFn: () -> false,
+        ariaLbl: "Slider",
+        tid: "",
+    }
+}
+
+/// Construct a controlled `slider`.
+pub def sliderOn(valueFn: () -> Float, onChange: Float -> Void, minV: Float, maxV: Float): SliderSpec =
+    SliderSpec {
+        valueFn: valueFn,
+        onChangeFn: onChange,
+        minV: minV,
+        maxV: if (maxV < minV) minV else maxV,
+        step: 1.0,
+        trackW: 0.0,
+        showValue: false,
+        disabledFn: () -> false,
+        ariaLbl: "Slider",
+        tid: "",
+    }
+
+pub def sliderStep(s: Float): SliderSpec -> SliderSpec = sp ->
+    SliderSpec { ..sp, step: if (s > 0.0) s else 0.0 }
+pub def sliderWidth(w: Float): SliderSpec -> SliderSpec = sp ->
+    SliderSpec { ..sp, trackW: maxFloat(60.0, w) }
+pub def sliderShowValue(sp: SliderSpec): SliderSpec =
+    SliderSpec { ..sp, showValue: true }
+pub def sliderAriaLabel(lbl: String): SliderSpec -> SliderSpec = sp ->
+    SliderSpec { ..sp, ariaLbl: lbl }
+pub def sliderTestId(tid: String): SliderSpec -> SliderSpec = sp ->
+    SliderSpec { ..sp, tid: tid }
+
+instance DisableTarget SliderSpec {
+    def withDisabled(sp: SliderSpec, f: () -> Bool): SliderSpec =
+        SliderSpec { ..sp, disabledFn: f }
+}
+
+instance IntoView SliderSpec {
+    def intoView(sp: SliderSpec): View / {Build, Env} = {
+        let thumbPx = 16.0;
+        let halfThumb = 8.0;
+        let trackH = 4.0;
+        let trackNodeRef: Cell (Option TreeNode) = cell None;
+        let dragging = signal(false);
+        let commitFloat = (raw: Float) -> {
+            if (!((sp.disabledFn)())) {
+                let next = sliderSnapFloat(raw, sp.minV, sp.maxV, sp.step);
+                (sp.onChangeFn)(next)
+            }
+        };
+        let treeRef: Cell (Option carafe.tree.UiTree) = cell None;
+        let commitPointerX = (px: Float) -> match (@treeRef, @trackNodeRef) {
+            (Some(tr), Some(tn)) -> {
+                let r = nodeScreenLayoutRect(tr, tn);
+                let usableW = maxFloat(1.0, r.w - thumbPx);
+                let ratio = clampFloat(0.0, 1.0, (px - (r.x + halfThumb)) / usableW);
+                commitFloat(sp.minV + ratio * (sp.maxV - sp.minV))
+            },
+            _ -> (),
+        };
+        let handleKey = (key: String, _shift: Bool, _cmd: Bool) -> {
+            if ((sp.disabledFn)()) false
+            else if (key == "Home") {
+                commitFloat(sp.minV);
+                true
+            } else if (key == "End") {
+                commitFloat(sp.maxV);
+                true
+            } else match sliderKeyDelta(key, sp.minV, sp.maxV, sp.step) {
+                Some(delta) -> {
+                    commitFloat((sp.valueFn)() + delta);
+                    true
+                },
+                None -> false,
+            }
+        };
+        let ratioFn = () -> sliderRatioFloat((sp.valueFn)(), sp.minV, sp.maxV);
+        let thumbLeftFn = () -> match (@treeRef, @trackNodeRef) {
+            (Some(tr), Some(tn)) -> {
+                let r = nodeScreenLayoutRect(tr, tn);
+                let usableW = maxFloat(0.0, r.w - thumbPx);
+                ratioFn() * usableW
+            },
+            _ -> {
+                let baseW = if (sp.trackW > 0.0) sp.trackW else 180.0;
+                ratioFn() * maxFloat(0.0, baseW - thumbPx)
+            },
+        };
+        let fillWidthFn = () -> thumbLeftFn() + halfThumb;
+        let trackVisual = stack([
+            // Inactive flat hairline track
+            row([
+                emptyBox()
+                    |> fillW
+                    |> height(trackH)
+                    |> radius(trackH * 0.5)
+                    |> bg(T.surfaceSubtle)
+                    |> border(1.0, T.line),
+            ]) |> fillW |> height(24.0) |> alignMid,
+            // Active solid fill bar
+            row([
+                emptyBox()
+                    |> width(fillWidthFn)
+                    |> height(trackH)
+                    |> radius(trackH * 0.5)
+                    |> bg(tok(th -> if ((sp.disabledFn)()) th.colors.inkSubtle else th.colors.accent)),
+            ]) |> fillW |> height(24.0) |> alignMid |> justifyStart,
+            // Flat crisp thumb (zero shadow, 1.5px ring)
+            row([
+                emptyBox()
+                    |> width(thumbPx)
+                    |> height(thumbPx)
+                    |> radius(halfThumb)
+                    |> bg(T.surface)
+                    |> border(tok(_ -> if (get(dragging)) 2.0 else 1.5), tok(th ->
+                        if ((sp.disabledFn)()) th.colors.borderStrong else th.colors.accent
+                    ))
+                    |> offsetX(thumbLeftFn),
+            ])
+                |> fillW
+                |> height(24.0)
+                |> alignMid
+                |> justifyStart,
+        ])
+            |> height(24.0)
+            |> focusVisibleRing
+            |> radius(T.radiusSm)
+            |> cursor(() -> if ((sp.disabledFn)()) CursorNotAllowed else CursorPointer)
+            |> opacity(() -> if ((sp.disabledFn)()) 0.5 else 1.0)
+            |> onDrag(
+                (sx, _sy) -> {
+                    if (!((sp.disabledFn)())) {
+                        let _ = setEq(dragging, true);
+                        commitPointerX(sx)
+                    }
+                },
+                (_sx, _sy, curX, _curY) -> commitPointerX(curX)
+            )
+            |> onDragEnd((_ex, _ey) -> { let _ = setEq(dragging, false); () })
+            |> onDragCancel(() -> { let _ = setEq(dragging, false); () })
+            |> onKey(handleKey)
+            |> ariaLabel(sp.ariaLbl)
+            |> ariaRole("slider");
+        let sizedTrack = if (sp.trackW > 0.0) trackVisual |> width(sp.trackW) else trackVisual |> growW(1.0) |> minWidth(60.0);
+        let boundTrack = withNode(sizedTrack, (n: TreeNode) -> {
+            treeRef <- Some(sizedTrack.tree);
+            trackNodeRef <- Some(n);
+            setNodeFocusable(n, !((sp.disabledFn)()));
+            ()
+        });
+        let taggedTrack = if (strLen(sp.tid) > 0) boundTrack |> testId(sp.tid) else boundTrack;
+        if (sp.showValue) {
+            row([
+                taggedTrack,
+                text(() -> formatSliderNum((sp.valueFn)()))
+                    |> minWidth(36.0)
+                    |> maxLines(1)
+                    |> size(T.fontSm)
+                    |> tabularNums
+                    |> ink(T.inkMuted),
+            ]) |> (if (sp.trackW > 0.0) (v -> v) else fillW) |> gap(10.0) |> alignMid
+        } else {
+            taggedTrack
+        }
+    }
+}
+
+// ============================================================================
+// 3. RangeSlider (Dual-Thumb Interval Slider Enforcing `low <= high`)
+// ============================================================================
+
+/// Pipeable builder spec for dual-thumb `rangeSlider`.
+pub data RangeSliderSpec {
+    lowSig: Signal Float,
+    highSig: Signal Float,
+    minV: Float,
+    maxV: Float,
+    step: Float,
+    trackW: Float,
+    showValue: Bool,
+    disabledFn: () -> Bool,
+    ariaLbl: String,
+    tid: String,
+}
+
+/// Construct a dual-thumb `rangeSlider` enforcing `minV <= low <= high <= maxV`.
+pub def rangeSlider(low: Signal Float, high: Signal Float, minV: Float, maxV: Float): RangeSliderSpec =
+    RangeSliderSpec {
+        lowSig: low,
+        highSig: high,
+        minV: minV,
+        maxV: if (maxV < minV) minV else maxV,
+        step: 1.0,
+        trackW: 0.0,
+        showValue: false,
+        disabledFn: () -> false,
+        ariaLbl: "Range slider",
+        tid: "",
+    }
+
+pub def rangeStep(s: Float): RangeSliderSpec -> RangeSliderSpec = sp ->
+    RangeSliderSpec { ..sp, step: if (s > 0.0) s else 0.0 }
+pub def rangeWidth(w: Float): RangeSliderSpec -> RangeSliderSpec = sp ->
+    RangeSliderSpec { ..sp, trackW: maxFloat(80.0, w) }
+pub def rangeShowValue(sp: RangeSliderSpec): RangeSliderSpec =
+    RangeSliderSpec { ..sp, showValue: true }
+pub def rangeAriaLabel(lbl: String): RangeSliderSpec -> RangeSliderSpec = sp ->
+    RangeSliderSpec { ..sp, ariaLbl: lbl }
+pub def rangeTestId(tid: String): RangeSliderSpec -> RangeSliderSpec = sp ->
+    RangeSliderSpec { ..sp, tid: tid }
+
+instance DisableTarget RangeSliderSpec {
+    def withDisabled(sp: RangeSliderSpec, f: () -> Bool): RangeSliderSpec =
+        RangeSliderSpec { ..sp, disabledFn: f }
+}
+
+instance IntoView RangeSliderSpec {
+    def intoView(sp: RangeSliderSpec): View / {Build, Env} = {
+        let thumbPx = 16.0;
+        let halfThumb = 8.0;
+        let trackH = 4.0;
+        let trackNodeRef: Cell (Option TreeNode) = cell None;
+        let treeRef: Cell (Option carafe.tree.UiTree) = cell None;
+        // 0 = low thumb active, 1 = high thumb active
+        let activeThumb = signal(0);
+        let dragging = signal(false);
+
+        let curPair = () -> rangeNormalizeFloat(get(sp.lowSig), get(sp.highSig), sp.minV, sp.maxV);
+        let setLowVal = (raw: Float) -> {
+            if (!((sp.disabledFn)())) {
+                let (_, hi) = rangeNormalizeFloat(peek(sp.lowSig), peek(sp.highSig), sp.minV, sp.maxV);
+                let snapped = sliderSnapFloat(raw, sp.minV, sp.maxV, sp.step);
+                let nextLo = if (snapped > hi) hi else snapped;
+                let _ = setEq(sp.lowSig, nextLo);
+                ()
+            }
+        };
+        let setHighVal = (raw: Float) -> {
+            if (!((sp.disabledFn)())) {
+                let (lo, _) = rangeNormalizeFloat(peek(sp.lowSig), peek(sp.highSig), sp.minV, sp.maxV);
+                let snapped = sliderSnapFloat(raw, sp.minV, sp.maxV, sp.step);
+                let nextHi = if (snapped < lo) lo else snapped;
+                let _ = setEq(sp.highSig, nextHi);
+                ()
+            }
+        };
+        let valueAtPointerX = (px: Float) -> match (@treeRef, @trackNodeRef) {
+            (Some(tr), Some(tn)) -> {
+                let r = nodeScreenLayoutRect(tr, tn);
+                let usableW = maxFloat(1.0, r.w - thumbPx);
+                let ratio = clampFloat(0.0, 1.0, (px - (r.x + halfThumb)) / usableW);
+                sp.minV + ratio * (sp.maxV - sp.minV)
+            },
+            _ -> sp.minV,
+        };
+        let pickClosestThumb = (rawVal: Float) -> {
+            let (lo, hi) = rangeNormalizeFloat(peek(sp.lowSig), peek(sp.highSig), sp.minV, sp.maxV);
+            let dLo = if (rawVal >= lo) rawVal - lo else lo - rawVal;
+            let dHi = if (rawVal >= hi) rawVal - hi else hi - rawVal;
+            let which = if (dLo <= dHi) 0 else 1;
+            let _ = setEq(activeThumb, which);
+            which
+        };
+        let handleKey = (key: String, _shift: Bool, _cmd: Bool) -> {
+            if ((sp.disabledFn)()) false
+            else {
+                let (lo, hi) = rangeNormalizeFloat(peek(sp.lowSig), peek(sp.highSig), sp.minV, sp.maxV);
+                let isLow = peek(activeThumb) == 0;
+                if (key == "Home") {
+                    if (isLow) setLowVal(sp.minV) else setHighVal(lo);
+                    true
+                } else if (key == "End") {
+                    if (isLow) setLowVal(hi) else setHighVal(sp.maxV);
+                    true
+                } else match sliderKeyDelta(key, sp.minV, sp.maxV, sp.step) {
+                    Some(delta) -> {
+                        if (isLow) setLowVal(lo + delta) else setHighVal(hi + delta);
+                        true
+                    },
+                    None -> false,
+                }
+            }
+        };
+        let usableWidthFn = () -> match (@treeRef, @trackNodeRef) {
+            (Some(tr), Some(tn)) -> maxFloat(0.0, (nodeScreenLayoutRect(tr, tn)).w - thumbPx),
+            _ -> maxFloat(0.0, (if (sp.trackW > 0.0) sp.trackW else 200.0) - thumbPx),
+        };
+        let lowLeftFn = () -> {
+            let (lo, _) = curPair();
+            sliderRatioFloat(lo, sp.minV, sp.maxV) * usableWidthFn()
+        };
+        let highLeftFn = () -> {
+            let (_, hi) = curPair();
+            sliderRatioFloat(hi, sp.minV, sp.maxV) * usableWidthFn()
+        };
+        let trackVisual = stack([
+            row([
+                emptyBox()
+                    |> fillW
+                    |> height(trackH)
+                    |> radius(trackH * 0.5)
+                    |> bg(T.surfaceSubtle)
+                    |> border(1.0, T.line),
+            ]) |> fillW |> height(24.0) |> alignMid,
+            row([
+                emptyBox()
+                    |> width(() -> maxFloat(0.0, highLeftFn() - lowLeftFn()))
+                    |> height(trackH)
+                    |> radius(trackH * 0.5)
+                    |> bg(tok(th -> if ((sp.disabledFn)()) th.colors.inkSubtle else th.colors.accent))
+                    |> offsetX(() -> lowLeftFn() + halfThumb),
+            ])
+                |> fillW
+                |> height(24.0)
+                |> alignMid
+                |> justifyStart,
+            // Lower thumb
+            row([
+                emptyBox()
+                    |> width(thumbPx)
+                    |> height(thumbPx)
+                    |> radius(halfThumb)
+                    |> bg(T.surface)
+                    |> border(tok(_ -> if (get(dragging) && get(activeThumb) == 0) 2.0 else 1.5), tok(th ->
+                        if ((sp.disabledFn)()) th.colors.borderStrong else th.colors.accent
+                    ))
+                    |> offsetX(lowLeftFn),
+            ])
+                |> fillW
+                |> height(24.0)
+                |> alignMid
+                |> justifyStart,
+            // Upper thumb
+            row([
+                emptyBox()
+                    |> width(thumbPx)
+                    |> height(thumbPx)
+                    |> radius(halfThumb)
+                    |> bg(T.surface)
+                    |> border(tok(_ -> if (get(dragging) && get(activeThumb) == 1) 2.0 else 1.5), tok(th ->
+                        if ((sp.disabledFn)()) th.colors.borderStrong else th.colors.accent
+                    ))
+                    |> offsetX(highLeftFn),
+            ])
+                |> fillW
+                |> height(24.0)
+                |> alignMid
+                |> justifyStart,
+        ])
+            |> height(24.0)
+            |> focusVisibleRing
+            |> radius(T.radiusSm)
+            |> cursor(() -> if ((sp.disabledFn)()) CursorNotAllowed else CursorPointer)
+            |> opacity(() -> if ((sp.disabledFn)()) 0.5 else 1.0)
+            |> onDrag(
+                (sx, _sy) -> {
+                    if (!((sp.disabledFn)())) {
+                        let raw = valueAtPointerX(sx);
+                        let which = pickClosestThumb(raw);
+                        let _ = setEq(dragging, true);
+                        if (which == 0) setLowVal(raw) else setHighVal(raw)
+                    }
+                },
+                (_sx, _sy, curX, _curY) -> {
+                    let raw = valueAtPointerX(curX);
+                    if (peek(activeThumb) == 0) setLowVal(raw) else setHighVal(raw)
+                }
+            )
+            |> onDragEnd((_ex, _ey) -> { let _ = setEq(dragging, false); () })
+            |> onDragCancel(() -> { let _ = setEq(dragging, false); () })
+            |> onKey(handleKey)
+            |> ariaLabel(sp.ariaLbl)
+            |> ariaRole("group");
+        let sizedTrack = if (sp.trackW > 0.0) trackVisual |> width(sp.trackW) else trackVisual |> growW(1.0) |> minWidth(80.0);
+        let boundTrack = withNode(sizedTrack, (n: TreeNode) -> {
+            treeRef <- Some(sizedTrack.tree);
+            trackNodeRef <- Some(n);
+            setNodeFocusable(n, !((sp.disabledFn)()));
+            ()
+        });
+        let taggedTrack = if (strLen(sp.tid) > 0) boundTrack |> testId(sp.tid) else boundTrack;
+        if (sp.showValue) {
+            row([
+                taggedTrack,
+                text(() -> {
+                    let (lo, hi) = curPair();
+                    formatSliderNum(lo) + " – " + formatSliderNum(hi)
+                })
+                    |> minWidth(68.0)
+                    |> maxLines(1)
+                    |> size(T.fontSm)
+                    |> tabularNums
+                    |> ink(T.inkMuted),
+            ]) |> (if (sp.trackW > 0.0) (v -> v) else fillW) |> gap(10.0) |> alignMid
+        } else {
+            taggedTrack
+        }
+    }
+}

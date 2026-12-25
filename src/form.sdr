@@ -9,16 +9,29 @@ use std.vec.{Vec, vecNew, vecPush, vecLen, vecGet, vecToList}
 use std.generic.{Unit, Prod, Sum, InL, InR, Field, Ctor, withField, fieldName, withCtor, ctorName}
 use std.str.{intToStr, floatToStr}
 use carafe.color.transparent
-use carafe.signal.{Signal, signal, get, set, peek, effect, (:=)}
+use carafe.geom.{CursorPointer, CursorNotAllowed, maxFloat}
+use carafe.signal.{Signal, signal, get, set, peek, setEq, effect, withOwner, bindLive, (:=)}
 use carafe.hmr.hmrSignal
 use carafe.reactive.Env
-use carafe.dsl.{Build, Emit, emit, buildList, col, row, spacer, text}
+use carafe.async.pasteText
+use carafe.text.{editNew}
+use carafe.tree.{TreeNode, nodeEnsureOwner, setNodeFocusable, setTreeFocusedId, setNodeEditState, setNodeOnEditChange, markNodePaintDirty}
+use carafe.dsl.{Build, Emit, emit, buildList, empty, col, row, spacer, text, when, switchView}
 use carafe.view.{
-    View, fillW, pad, padXY, gap, alignMid, alignStretch,
-    justifyMid, bg, hoverBg, border, borderTRBL, radius, size, weight, ink, onClick, testId
+    View, FocusController, focusController, focusInput,
+    fillW, growW, width, height, minWidth, pad, padXY, padTRBL, gap, alignMid, alignStretch,
+    justifyMid, bg, hoverBg, border, borderTRBL, radius, opacity,
+    size, weight, bold, mono, tabularNums, maxLines, ink, cursor, ariaLabel,
+    onClick, onKey, testId
 }
-use carafe_components.theme.{T, theme}
-use carafe_components.ui.{IntoView, intoView, toggle, textField, stepperInt, stepperFloat, segmented, mutedText}
+use carafe_components.theme.{T, FieldStyle, theme, tok}
+use carafe_components.icon.{iconEye, iconEyeOff}
+use carafe_components.a11y.{ariaRole, ariaInvalid, focusVisibleRing}
+use carafe_components.ui.{
+    IntoView, intoView, DisableTarget, disabled, disabledVal,
+    toggle, textField, fieldStyle, fieldFocus, fieldSubmitOnEnter, fieldOnSubmit, fieldInputTestId,
+    iconButton, ghost, sm, ariaLabelOf, stepperInt, stepperFloat, segmented, mutedText
+}
 
 // ============================================================================
 // 1. Generic `Choice` -> Zero-Boilerplate `tabs(sig)` & `choicePicker(sig)`
@@ -386,5 +399,581 @@ pub def (Form a) => form(sig: Signal a): View / {Build, Env} = {
                 None -> (),
             }
         }),
+    }
+}
+
+// ============================================================================
+// 3. FormField (Label, Required Marker, Helper Text, Error State + `ariaInvalid`)
+// ============================================================================
+
+/// Pipeable field-level validation container wrapping any form control `View`.
+pub data FormFieldSpec {
+    labelText: String,
+    requiredFlag: Bool,
+    helperFn: () -> String,
+    errorFn: () -> String,
+    control: View,
+    tid: String,
+}
+
+/// Construct a `formField` wrapping `control` with unified label, helper text, and error state.
+pub def formField(label: String, control: View): FormFieldSpec = FormFieldSpec {
+    labelText: label,
+    requiredFlag: false,
+    helperFn: () -> "",
+    errorFn: () -> "",
+    control: control,
+    tid: "",
+}
+
+pub def formFieldLabel(lbl: String): FormFieldSpec -> FormFieldSpec = sp -> FormFieldSpec { ..sp, labelText: lbl }
+pub def formFieldRequired(sp: FormFieldSpec): FormFieldSpec = FormFieldSpec { ..sp, requiredFlag: true }
+pub def formFieldHelper(h: String): FormFieldSpec -> FormFieldSpec = sp -> FormFieldSpec { ..sp, helperFn: () -> h }
+pub def formFieldHelperDyn(f: () -> String): FormFieldSpec -> FormFieldSpec = sp -> FormFieldSpec { ..sp, helperFn: f }
+pub def formFieldError(err: String): FormFieldSpec -> FormFieldSpec = sp -> FormFieldSpec { ..sp, errorFn: () -> err }
+pub def formFieldErrorDyn(f: () -> String): FormFieldSpec -> FormFieldSpec = sp -> FormFieldSpec { ..sp, errorFn: f }
+pub def formFieldTestId(tid: String): FormFieldSpec -> FormFieldSpec = sp -> FormFieldSpec { ..sp, tid: tid }
+
+instance IntoView FormFieldSpec {
+    def intoView(sp: FormFieldSpec): View / {Build, Env} = {
+        let hasErr = () -> strLen((sp.errorFn)()) > 0;
+        let hasHelper = () -> !(hasErr()) && strLen((sp.helperFn)()) > 0;
+        let labelRow = if (strLen(sp.labelText) > 0) {
+            row([
+                text(sp.labelText)
+                    |> maxLines(1)
+                    |> size(T.fontSm)
+                    |> weight(500)
+                    |> ink(tok(th -> if (hasErr()) th.colors.danger else th.colors.ink)),
+                if (sp.requiredFlag)
+                    text("*")
+                        |> size(T.fontSm)
+                        |> weight(600)
+                        |> ink(T.danger)
+                else empty(),
+            ]) |> gap(3.0) |> alignMid
+        } else empty();
+        let ctrlWrapped = sp.control |> ariaInvalid(hasErr);
+        let msgRow = switchView(hasErr, (isErr: Bool) ->
+            if (isErr) {
+                text(sp.errorFn)
+                    |> fillW
+                    |> maxLines(2)
+                    |> size(T.fontXs)
+                    |> ink(T.danger)
+                    |> ariaRole("alert")
+                    |> testId(if (strLen(sp.tid) > 0) sp.tid + "-error" else "ui-field-error")
+            } else {
+                when(hasHelper, () ->
+                    text(sp.helperFn)
+                        |> fillW
+                        |> maxLines(2)
+                        |> size(T.fontXs)
+                        |> ink(T.inkMuted)
+                        |> testId(if (strLen(sp.tid) > 0) sp.tid + "-helper" else "ui-field-helper")
+                )
+            }
+        ) |> fillW;
+        let f0 = col([labelRow, ctrlWrapped, msgRow]) |> fillW |> gap(4.0) |> alignStretch;
+        if (strLen(sp.tid) > 0) f0 |> testId(sp.tid) else f0
+    }
+}
+
+// ============================================================================
+// 4. PasswordField (`textField` + `iconButton` Visibility Toggle + Mask Sync)
+// ============================================================================
+
+def isBulletAt(s: String, idx: Int, n: Int): Bool =
+    idx + 2 < n
+        && (strByteAt(s, idx) & 255) == 0xE2
+        && (strByteAt(s, idx + 1) & 255) == 0x80
+        && (strByteAt(s, idx + 2) & 255) == 0xA2
+
+def utf8CpLen(s: String): Int = {
+    let n = strLen(s);
+    let i = cell 0;
+    let cnt = cell 0;
+    while (@i < n) {
+        let b = strByteAt(s, @i) & 255;
+        if (b < 0x80) { i <- @i + 1 }
+        else if (b >= 0xF0) { i <- @i + 4 }
+        else if (b >= 0xE0) { i <- @i + 3 }
+        else { i <- @i + 2 };
+        cnt <- @cnt + 1
+    };
+    @cnt
+}
+
+def utf8PrefixBytes(s: String, cpCount: Int): Int = {
+    let n = strLen(s);
+    let i = cell 0;
+    let cnt = cell 0;
+    while (@i < n && @cnt < cpCount) {
+        let b = strByteAt(s, @i) & 255;
+        if (b < 0x80) { i <- @i + 1 }
+        else if (b >= 0xF0) { i <- @i + 4 }
+        else if (b >= 0xE0) { i <- @i + 3 }
+        else { i <- @i + 2 };
+        cnt <- @cnt + 1
+    };
+    @i
+}
+
+def repeatBullets(count: Int): String = {
+    let out = cell "";
+    let i = cell 0;
+    while (@i < count) {
+        out <- @out + "•";
+        i <- @i + 1
+    };
+    @out
+}
+
+/// Reconcile a masked display edit (where existing chars render as `•`) back into the real password string.
+pub def passwordSyncMasked(prevReal: String, nextDisp: String): String = {
+    let n = strLen(nextDisp);
+    if (n == 0) ""
+    else {
+        let prevLen = utf8CpLen(prevReal);
+        let dispCps = utf8CpLen(nextDisp);
+        // Count leading bullet characters
+        let leadBullets = cell 0;
+        let i = cell 0;
+        while (@i < n && isBulletAt(nextDisp, @i, n)) {
+            leadBullets <- @leadBullets + 1;
+            i <- @i + 3
+        };
+        if (@i == n) {
+            // All bullets: pure deletion (or unchanged length)
+            let keep = if (dispCps < prevLen) dispCps else prevLen;
+            strSlice(prevReal, 0, utf8PrefixBytes(prevReal, keep))
+        } else {
+            // Count trailing bullet characters
+            let endByte = cell n;
+            let trailBullets = cell 0;
+            while (@endByte >= @i + 3 && isBulletAt(nextDisp, @endByte - 3, n)) {
+                trailBullets <- @trailBullets + 1;
+                endByte <- @endByte - 3
+            };
+            let inserted = strSlice(nextDisp, @i, @endByte);
+            let pLead = if (@leadBullets > prevLen) prevLen else @leadBullets;
+            let maxTrail = prevLen - pLead;
+            let pTrail = if (@trailBullets > maxTrail) maxTrail else @trailBullets;
+            let preBytes = utf8PrefixBytes(prevReal, pLead);
+            let sufStartCp = prevLen - pTrail;
+            let sufBytes = utf8PrefixBytes(prevReal, sufStartCp);
+            strSlice(prevReal, 0, preBytes) + inserted + strSlice(prevReal, sufBytes, strLen(prevReal))
+        }
+    }
+}
+
+/// Pipeable builder spec for `passwordField`.
+pub data PasswordFieldSpec {
+    sig: Signal String,
+    placeholderFn: () -> String,
+    showToggle: Bool,
+    initialRevealed: Bool,
+    styleOverride: Option FieldStyle,
+    isSubmitOnEnter: Bool,
+    onSubmitFn: Option (String -> Void),
+    focusCtrl: Option FocusController,
+    disabledFn: () -> Bool,
+    inputTid: String,
+    toggleTid: String,
+}
+
+/// Construct a `passwordField` reusing `textField` and `iconButton` with an eye visibility toggle.
+pub def passwordField(sig: Signal String, placeholder: String): PasswordFieldSpec = PasswordFieldSpec {
+    sig: sig,
+    placeholderFn: () -> placeholder,
+    showToggle: true,
+    initialRevealed: false,
+    styleOverride: None,
+    isSubmitOnEnter: false,
+    onSubmitFn: None,
+    focusCtrl: None,
+    disabledFn: () -> false,
+    inputTid: "ui-password-input",
+    toggleTid: "ui-password-toggle",
+}
+
+pub def passwordFieldDyn(sig: Signal String, placeholder: () -> String): PasswordFieldSpec =
+    PasswordFieldSpec { ..passwordField(sig, ""), placeholderFn: placeholder }
+
+pub def passwordShowToggle(flag: Bool): PasswordFieldSpec -> PasswordFieldSpec = sp ->
+    PasswordFieldSpec { ..sp, showToggle: flag }
+pub def passwordRevealed(flag: Bool): PasswordFieldSpec -> PasswordFieldSpec = sp ->
+    PasswordFieldSpec { ..sp, initialRevealed: flag }
+pub def passwordFieldStyle(fs: FieldStyle): PasswordFieldSpec -> PasswordFieldSpec = sp ->
+    PasswordFieldSpec { ..sp, styleOverride: Some(fs) }
+pub def passwordSubmitOnEnter(sp: PasswordFieldSpec): PasswordFieldSpec =
+    PasswordFieldSpec { ..sp, isSubmitOnEnter: true }
+pub def passwordOnSubmit(cb: String -> Void): PasswordFieldSpec -> PasswordFieldSpec = sp ->
+    PasswordFieldSpec { ..sp, onSubmitFn: Some(cb) }
+pub def passwordFocus(fc: FocusController): PasswordFieldSpec -> PasswordFieldSpec = sp ->
+    PasswordFieldSpec { ..sp, focusCtrl: Some(fc) }
+pub def passwordInputTestId(tid: String): PasswordFieldSpec -> PasswordFieldSpec = sp ->
+    PasswordFieldSpec { ..sp, inputTid: tid }
+pub def passwordToggleTestId(tid: String): PasswordFieldSpec -> PasswordFieldSpec = sp ->
+    PasswordFieldSpec { ..sp, toggleTid: tid }
+
+instance DisableTarget PasswordFieldSpec {
+    def withDisabled(sp: PasswordFieldSpec, f: () -> Bool): PasswordFieldSpec =
+        PasswordFieldSpec { ..sp, disabledFn: f }
+}
+
+instance IntoView PasswordFieldSpec {
+    def intoView(sp: PasswordFieldSpec): View / {Build, Env} = {
+        let revealed = signal(sp.initialRevealed);
+        let maskedSig = signal(repeatBullets(utf8CpLen(peek(sp.sig))));
+        let syncing = cell false;
+
+        let applyMaskFromReal = (realVal: String) -> {
+            let expected = repeatBullets(utf8CpLen(realVal));
+            if (peek(maskedSig) != expected) {
+                syncing <- true;
+                let _ = setEq(maskedSig, expected);
+                syncing <- false
+            }
+        };
+
+        let fieldSlot = switchView(revealed, (vis: Bool) -> {
+            let activeSig = if (vis) sp.sig else maskedSig;
+            if (!vis) { applyMaskFromReal(peek(sp.sig)) };
+            let tf0 = textField(activeSig, (sp.placeholderFn)())
+                |> fieldInputTestId(sp.inputTid)
+                |> disabled(sp.disabledFn);
+            let tf1 = match sp.styleOverride { Some(fs) -> tf0 |> fieldStyle(fs), None -> tf0 };
+            let tf2 = match sp.focusCtrl { Some(fc) -> tf1 |> fieldFocus(fc), None -> tf1 };
+            let tf3 = if (sp.isSubmitOnEnter) tf2 |> fieldSubmitOnEnter else tf2;
+            let tf4 = match sp.onSubmitFn {
+                Some(cb) -> tf3 |> fieldOnSubmit(_ -> cb(peek(sp.sig))),
+                None -> tf3,
+            };
+            intoView(tf4)
+        }) |> growW(1.0) |> minWidth(0.0);
+
+        // Keep real password signal and masked bullets bidirectionally synchronized.
+        let hooked = carafe.view.withNode(fieldSlot, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () -> {
+            bindLive(sp.sig, realVal -> {
+                if (!(@syncing) && !(peek(revealed))) {
+                    applyMaskFromReal(realVal)
+                }
+            });
+            bindLive(maskedSig, dispVal -> {
+                if (!(@syncing) && !(peek(revealed))) {
+                    let prevReal = peek(sp.sig);
+                    let expected = repeatBullets(utf8CpLen(prevReal));
+                    if (dispVal != expected) {
+                        let nextReal = passwordSyncMasked(prevReal, dispVal);
+                        syncing <- true;
+                        let _ = setEq(sp.sig, nextReal);
+                        let _ = setEq(maskedSig, repeatBullets(utf8CpLen(nextReal)));
+                        syncing <- false
+                    }
+                }
+            })
+        }));
+
+        let toggleBtn = if (sp.showToggle) {
+            intoView(
+                iconButton(
+                    if (get(revealed)) iconEyeOff() else iconEye(),
+                    () -> {
+                        if (!((sp.disabledFn)())) {
+                            let _ = setEq(revealed, !(peek(revealed)));
+                            ()
+                        }
+                    }
+                )
+                    |> ghost
+                    |> sm
+                    |> disabled(sp.disabledFn)
+                    |> ariaLabelOf("Toggle password visibility")
+            ) |> testId(sp.toggleTid)
+        } else empty();
+
+        row([hooked, toggleBtn]) |> fillW |> gap(4.0) |> alignMid
+    }
+}
+
+// ============================================================================
+// 5. OTPInput (N-Digit Verification Code Input with Verified Focus Kernels)
+// ============================================================================
+
+/// Clamp an OTP slot focus index strictly into `[0, len - 1]`.
+pub verified def otpClampFocus(idx: Int, len: Int): Int
+    requires len >= 1
+    ensures r -> r >= 0 && r < len
+        && (idx < 0 ==> r == 0)
+        && (idx >= len ==> r == len - 1)
+        && (idx >= 0 && idx < len ==> r == idx)
+= if (idx < 0) 0
+  else if (idx >= len) len - 1
+  else idx
+
+/// Advance OTP focus by one slot after entering a character, clamping at the final slot.
+pub verified def otpAdvanceFocus(idx: Int, len: Int): Int
+    requires len >= 1 && idx >= 0 && idx < len
+    ensures r -> r >= 0 && r < len && r >= idx
+        && (idx < len - 1 ==> r == idx + 1)
+        && (idx == len - 1 ==> r == len - 1)
+= if (idx < len - 1) idx + 1 else len - 1
+
+/// Retreat OTP focus by one slot on Left Arrow / empty Backspace, clamping at slot 0.
+pub verified def otpRetreatFocus(idx: Int, len: Int): Int
+    requires len >= 1 && idx >= 0 && idx < len
+    ensures r -> r >= 0 && r < len && r <= idx
+        && (idx > 0 ==> r == idx - 1)
+        && (idx == 0 ==> r == 0)
+= if (idx > 0) idx - 1 else 0
+
+/// Compute resulting focus index after Backspace: stay when clearing a filled slot, else retreat.
+pub verified def otpBackspaceFocus(idx: Int, len: Int, curHasChar: Bool): Int
+    requires len >= 1 && idx >= 0 && idx < len
+    ensures r -> r >= 0 && r < len
+        && (curHasChar ==> r == idx)
+        && (!curHasChar ==> r == otpRetreatFocus(idx, len))
+= if (curHasChar) idx else otpRetreatFocus(idx, len)
+
+/// Compute next focus index after pasting `pastedCount` characters starting at `startIdx`.
+pub verified def otpPasteNextFocus(startIdx: Int, len: Int, pastedCount: Int): Int
+    requires len >= 1 && startIdx >= 0 && startIdx < len && pastedCount >= 0
+    ensures r -> r >= 0 && r < len && r >= startIdx
+        && (pastedCount >= len - startIdx ==> r == len - 1)
+        && (pastedCount < len - startIdx ==> r == startIdx + pastedCount)
+= if (pastedCount >= len - startIdx) len - 1 else startIdx + pastedCount
+
+/// Filter ASCII digits (`'0'..'9'`) up to `maxLen` characters.
+pub def otpFilterDigits(raw: String, maxLen: Int): String = {
+    if (maxLen <= 0) ""
+    else {
+        let n = strLen(raw);
+        let out = cell "";
+        let taken = cell 0;
+        let i = cell 0;
+        while (@i < n && @taken < maxLen) {
+            let b = strByteAt(raw, @i) & 255;
+            if (b >= 48 && b <= 57) {
+                out <- @out + strSlice(raw, @i, @i + 1);
+                taken <- @taken + 1
+            };
+            i <- @i + 1
+        };
+        @out
+    }
+}
+
+def otpSlotAt(code: String, idx: Int): String = {
+    if (idx < 0 || idx >= strLen(code)) ""
+    else strSlice(code, idx, idx + 1)
+}
+
+def otpReplaceAt(code: String, idx: Int, len: Int, ch: String): String = {
+    let safeIdx = otpClampFocus(idx, if (len < 1) 1 else len);
+    let curLen = strLen(code);
+    if (strLen(ch) == 0) {
+        if (safeIdx >= curLen) code
+        else strSlice(code, 0, safeIdx) + strSlice(code, safeIdx + 1, curLen)
+    } else {
+        let single = strSlice(ch, 0, 1);
+        if (safeIdx < curLen) {
+            strSlice(code, 0, safeIdx) + single + strSlice(code, safeIdx + 1, curLen)
+        } else {
+            code + single
+        }
+    }
+}
+
+/// Apply pasted text starting at `startIdx` into `code` (bounded to `len`), returning `(nextCode, nextFocus)`.
+pub def otpApplyPaste(code: String, startIdx: Int, len: Int, raw: String): (String, Int) = {
+    let safeLen = if (len < 1) 1 else len;
+    let safeStart = otpClampFocus(startIdx, safeLen);
+    let remaining = safeLen - safeStart;
+    let filtered = otpFilterDigits(raw, remaining);
+    let pCount = strLen(filtered);
+    if (pCount == 0) (code, safeStart)
+    else {
+        let prefix = if (safeStart <= strLen(code)) strSlice(code, 0, safeStart) else code;
+        let tailStart = safeStart + pCount;
+        let suffix = if (tailStart < strLen(code)) strSlice(code, tailStart, strLen(code)) else "";
+        let combined = otpFilterDigits(prefix + filtered + suffix, safeLen);
+        let nextFocus = otpPasteNextFocus(safeStart, safeLen, pCount);
+        (combined, nextFocus)
+    }
+}
+
+/// Pipeable builder spec for N-digit `otpInput`.
+pub data OTPInputSpec {
+    sig: Signal String,
+    length: Int,
+    invalidFn: () -> Bool,
+    disabledFn: () -> Bool,
+    masked: Bool,
+    onCompleteFn: Option (String -> Void),
+    tid: String,
+}
+
+/// Construct an N-digit `otpInput` bound to `Signal String` (default `6` digits).
+pub def otpInput(sig: Signal String): OTPInputSpec = OTPInputSpec {
+    sig: sig,
+    length: 6,
+    invalidFn: () -> false,
+    disabledFn: () -> false,
+    masked: false,
+    onCompleteFn: None,
+    tid: "ui-otp",
+}
+
+pub def otpLength(n: Int): OTPInputSpec -> OTPInputSpec = sp ->
+    OTPInputSpec { ..sp, length: if (n < 1) 1 else if (n > 12) 12 else n }
+pub def otpInvalid(flag: () -> Bool): OTPInputSpec -> OTPInputSpec = sp ->
+    OTPInputSpec { ..sp, invalidFn: flag }
+pub def otpMask(flag: Bool): OTPInputSpec -> OTPInputSpec = sp ->
+    OTPInputSpec { ..sp, masked: flag }
+pub def otpOnComplete(cb: String -> Void): OTPInputSpec -> OTPInputSpec = sp ->
+    OTPInputSpec { ..sp, onCompleteFn: Some(cb) }
+pub def otpTestId(tid: String): OTPInputSpec -> OTPInputSpec = sp ->
+    OTPInputSpec { ..sp, tid: tid }
+
+instance DisableTarget OTPInputSpec {
+    def withDisabled(sp: OTPInputSpec, f: () -> Bool): OTPInputSpec =
+        OTPInputSpec { ..sp, disabledFn: f }
+}
+
+instance IntoView OTPInputSpec {
+    def intoView(sp: OTPInputSpec): View / {Build, Env} = {
+        let len = if (sp.length < 1) 1 else sp.length;
+        let activeIdx = signal(otpClampFocus(strLen(peek(sp.sig)), len));
+        let boxIds: Vec Int = vecNew();
+        let treeRef: Cell (Option carafe.tree.UiTree) = cell None;
+
+        let focusSlot = (idx: Int) -> {
+            let safe = otpClampFocus(idx, len);
+            let _ = setEq(activeIdx, safe);
+            match (@treeRef, std.vec.vecGet(boxIds, safe)) {
+                (Some(tr), Some(nid)) -> setTreeFocusedId(tr, nid),
+                _ -> (),
+            }
+        };
+        let commitCode = (next: String) -> {
+            let clean = otpFilterDigits(next, len);
+            let _ = setEq(sp.sig, clean);
+            if (strLen(clean) == len) {
+                match sp.onCompleteFn {
+                    Some(cb) -> cb(clean),
+                    None -> (),
+                }
+            }
+        };
+        let handlePasteAt = (idx: Int, raw: String) -> {
+            let (nextCode, nextFocus) = otpApplyPaste(peek(sp.sig), idx, len, raw);
+            commitCode(nextCode);
+            focusSlot(nextFocus)
+        };
+
+        let boxes = buildList(() -> {
+            let i = cell 0;
+            while (@i < len) {
+                let idx = @i;
+                let charAtFn = () -> otpSlotAt(get(sp.sig), idx);
+                let dispFn = () -> {
+                    let ch = charAtFn();
+                    if (sp.masked && strLen(ch) > 0) "•" else ch
+                };
+                let isActive = () -> get(activeIdx) == idx;
+                let handleKey = (key: String, _shift: Bool, cmd: Bool) -> {
+                    if ((sp.disabledFn)()) false
+                    else if (cmd && (key == "v" || key == "V")) {
+                        pasteText(raw -> handlePasteAt(idx, raw));
+                        true
+                    } else if (key == "ArrowLeft") {
+                        focusSlot(otpRetreatFocus(idx, len));
+                        true
+                    } else if (key == "ArrowRight") {
+                        focusSlot(otpAdvanceFocus(idx, len));
+                        true
+                    } else if (key == "Home") {
+                        focusSlot(0);
+                        true
+                    } else if (key == "End") {
+                        focusSlot(len - 1);
+                        true
+                    } else if (key == "Backspace") {
+                        let cur = peek(sp.sig);
+                        let hasChar = strLen(otpSlotAt(cur, idx)) > 0;
+                        let targetFocus = otpBackspaceFocus(idx, len, hasChar);
+                        if (hasChar) {
+                            commitCode(otpReplaceAt(cur, idx, len, ""));
+                            focusSlot(targetFocus)
+                        } else {
+                            commitCode(otpReplaceAt(cur, targetFocus, len, ""));
+                            focusSlot(targetFocus)
+                        };
+                        true
+                    } else if (key == "Delete") {
+                        let cur = peek(sp.sig);
+                        commitCode(otpReplaceAt(cur, idx, len, ""));
+                        true
+                    } else if (strLen(key) == 1) {
+                        let digits = otpFilterDigits(key, 1);
+                        if (strLen(digits) == 1) {
+                            let cur = peek(sp.sig);
+                            commitCode(otpReplaceAt(cur, idx, len, digits));
+                            focusSlot(otpAdvanceFocus(idx, len));
+                            true
+                        } else false
+                    } else if (strLen(key) > 1) {
+                        let digits = otpFilterDigits(key, len);
+                        if (strLen(digits) > 0) {
+                            handlePasteAt(idx, digits);
+                            true
+                        } else false
+                    } else false
+                };
+                let b0 = row([
+                    text(dispFn)
+                        |> maxLines(1)
+                        |> size(T.fontLg)
+                        |> weight(600)
+                        |> mono
+                        |> tabularNums
+                        |> ink(T.ink),
+                ])
+                    |> width(40.0)
+                    |> height(46.0)
+                    |> alignMid
+                    |> justifyMid
+                    |> bg(T.surface)
+                    |> border(tok(_ -> if (isActive() || (sp.invalidFn)()) 1.5 else 1.0), tok(th ->
+                        if ((sp.invalidFn)()) th.colors.danger
+                        else if (isActive()) th.surfaces.focusBorder
+                        else th.colors.border
+                    ))
+                    |> focusVisibleRing
+                    |> radius(T.radiusMd)
+                    |> cursor(() -> if ((sp.disabledFn)()) CursorNotAllowed else CursorPointer)
+                    |> opacity(() -> if ((sp.disabledFn)()) 0.5 else 1.0)
+                    |> onClick(() -> if (!((sp.disabledFn)())) focusSlot(idx))
+                    |> onKey(handleKey)
+                    |> ariaLabel("Digit " + intToStr(idx + 1) + " of " + intToStr(len))
+                    |> ariaRole("textbox")
+                    |> testId(sp.tid + "-slot-" + intToStr(idx));
+                let b1 = carafe.view.withNode(b0, (n: TreeNode) -> {
+                    treeRef <- Some(b0.tree);
+                    std.vec.vecPush(boxIds, b0.id);
+                    setNodeFocusable(n, !((sp.disabledFn)()));
+                    ()
+                });
+                emit(b1);
+                i <- idx + 1
+            }
+        });
+        row(boxes)
+            |> gap(8.0)
+            |> alignMid
+            |> ariaRole("group")
+            |> ariaInvalid(sp.invalidFn)
+            |> testId(sp.tid)
     }
 }
