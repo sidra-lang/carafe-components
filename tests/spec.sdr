@@ -93,6 +93,12 @@ use carafe_components.chart.{
     ChartSeries, ChartItem, ScatterPoint, ScatterSeries, chartToneColor,
     sparkline, barChart, hbarChart, lineChart, areaChart, donutChart, scatterChart
 }
+use carafe_components.overlay.{
+    installCarafeThemeBridge, themeFloatingSurface, defaultToastSurface, themedToastHost,
+    MenuItem, MenuAction, MenuDivider,
+    menuItem, menuItemIcon, menuItemDisabled, menuDanger, menuDangerIcon, menuDivider,
+    menuDisabled, menuShortcut, menuIcon, menuTestId
+}
 
 // ============================================================================
 // Shared Test Types & Helpers
@@ -1053,6 +1059,28 @@ def testExtraUiControls(): Void = {
     printLn("[PASS] carafe_components.ui extra controls (checkbox, toggle, stepperInt, stepperFloat, segmented, card, heading, divider, mutedText, selectableText, splitPane)")
 }
 
+def testOverlayHelpersAndBridge(): Void = {
+    installCarafeThemeBridge();
+    let m1 = menuItem("Open", () -> ()) |> menuIcon(iconPlus()) |> menuShortcut("Cmd+O") |> menuTestId("m-open");
+    let m2 = menuDangerIcon(iconClose(), "Delete", () -> ()) |> menuDisabled(true);
+    let m3 = menuDivider();
+    assert(match m1 { MenuAction { menuLabel: "Open", menuIconSpec: Some(_), menuShortcutText: "Cmd+O", menuIsDisabled: false, menuIsDanger: false, menuItemTestId: "m-open", menuOnSelect: _ } -> true, _ -> false });
+    assert(match m2 { MenuAction { menuLabel: "Delete", menuIconSpec: Some(_), menuShortcutText: "", menuIsDisabled: true, menuIsDanger: true, menuItemTestId: "", menuOnSelect: _ } -> true, _ -> false });
+    assert(match m3 { MenuDivider -> true, _ -> false });
+
+    let t = testerNew(360.0, 200.0, () -> {
+        let _ = emptyBox() |> width(120.0) |> height(60.0) |> themeFloatingSurface |> testId("ov-surf");
+        ()
+    });
+    let _ = testerStep(t);
+    assert(match testerFindTag(t, "ov-surf") { Some(_) -> true, None -> false });
+    setDarkTheme(true);
+    let _ = testerStep(t);
+    assert(carafe.tree.treeBgColor(t.rt.tree) == (defaultThemeDark()).colors.canvas);
+    setDarkTheme(false);
+    printLn("[PASS] carafe_components.overlay (installCarafeThemeBridge, themeFloatingSurface, MenuItem builders)")
+}
+
 def main(): Void = {
     testGenericTabsAndForm();
     testVectorIcons();
@@ -1060,5 +1088,6 @@ def main(): Void = {
     testNativeGpuCharts();
     testThemeAndModernUiKit();
     testExtraUiControls();
+    testOverlayHelpersAndBridge();
     printLn("ALL carafe_components tests passed.")
 }

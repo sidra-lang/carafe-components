@@ -72,3 +72,9 @@ pub use carafe_components.ui.{
     disclosure, heading, mutedText, selectableText, divider, card,
     checkbox, toggle, stepperInt, stepperFloat, segmented, splitPane
 }
+pub use carafe_components.overlay.{
+    installCarafeThemeBridge, themeFloatingSurface, defaultToastSurface, themedToastHost,
+    MenuItem, MenuAction, MenuDivider,
+    menuItem, menuItemIcon, menuItemDisabled, menuDanger, menuDangerIcon, menuDivider,
+    menuDisabled, menuShortcut, menuIcon, menuTestId
+}

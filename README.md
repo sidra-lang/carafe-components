@@ -14,6 +14,7 @@ Provides the theme token system, optical-stroke vector icons, pipeable modern UI
 | `carafe_components.form` | Zero-macro `std.generic` auto-derived `Choice` (`tabs`, `choicePicker`, `hmrChoice`) and two-way `Form` |
 | `carafe_components.markdown` | Flat minimalist Markdown renderer backed by `sidra-lang/markdown.sdr`, `Env`-derived `MdStyle`, `MdHooks`, math & custom block/fence slots |
 | `carafe_components.chart` | Pure GPU DisplayList charts (`sparkline`, `barChart`, `hbarChart`, `lineChart`, `areaChart`, `donutChart`, `scatterChart`) with hover crosshair & tooltip |
+| `carafe_components.overlay` | Theme- & icon-aware overlay helpers (`installCarafeThemeBridge`, `themeFloatingSurface`, `defaultToastSurface`, `themedToastHost`, `MenuItem` builders) |
 
 ## Usage
 

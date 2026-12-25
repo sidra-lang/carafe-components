@@ -1,0 +1,272 @@
+// Carafe Components Overlay Convenience Helpers (`carafe_components.overlay`):
+// Theme- and icon-aware overlay helpers extracted from `carafe.overlay` so `carafe` core
+// stays strictly headless (L0–L5, zero L6 dependencies).
+// Re-exports `themeFloatingSurface`, `defaultToastSurface`, `MenuItem` builders, and
+// `installCarafeThemeBridge` (wires `carafe_components.theme` + `iconClose` into `carafe` core hooks).
+
+use std.option.{Option, Some, None}
+use std.control.{(|>)}
+use carafe.geom.{CursorPointer}
+use carafe.color.{withAlpha}
+use carafe.app.{CoreThemeHooks, registerCoreThemeHooks}
+use carafe.overlay.{
+    CoreOverlayStyle, registerCoreOverlayStyle,
+    ToastItem, ToastTone, ToastNeutral, ToastSuccess, ToastDanger,
+    ToastController, toastHost
+}
+use carafe.reactive.Env
+use carafe.dsl.{Build}
+use carafe.view.{
+    View, row, emptyBox, text,
+    width, height, minHeight, padXY, padTRBL, gap, alignMid, justifyMid,
+    bg, hoverBg, activeBg, border, radius, shadows,
+    size, weight, maxLines, ink, cursor, onClick, testId
+}
+use carafe_components.icon.{IconSpec, iconClose}
+use carafe_components.theme.{themeSignal, useTheme, setDarkTheme}
+use carafe.signal.{peek}
+
+/// Register `carafe_components.theme` and `iconClose()` into `carafe` core's headless
+/// `CoreThemeHooks` and `CoreOverlayStyle` slots so `Runtime` background, scrollbar tint,
+/// `adaptiveSplit` hairline, HMR `__carafe.dark` snapshot/restore, and default `modal`/`sheet`/`toast`
+/// visuals track `carafe_components.theme` automatically.
+pub def installCarafeThemeBridge(): Void = {
+    registerCoreThemeHooks(CoreThemeHooks {
+        isDark: () -> (peek(themeSignal())).isDark,
+        setDark: setDarkTheme,
+        canvas: () -> (useTheme()).colors.canvas,
+        scrollThumb: () -> (useTheme()).colors.scrollThumb,
+        borderSubtle: () -> (useTheme()).surfaces.borderSubtle,
+    });
+    registerCoreOverlayStyle(() -> {
+        let th = useTheme();
+        let ic = iconClose();
+        CoreOverlayStyle {
+            panelBg: th.floating.panelBg,
+            panelBorder: th.floating.panelBorder,
+            panelBorderWidth: th.floating.panelBorderWidth,
+            panelRadius: th.floating.panelRadius,
+            panelShadows: th.floating.panelShadows,
+            scrim: th.floating.scrim,
+            canvas: th.colors.canvas,
+            borderSubtle: th.surfaces.borderSubtle,
+            ink: th.colors.ink,
+            inkMuted: th.colors.inkMuted,
+            surfaceHover: th.colors.surfaceHover,
+            surfaceActive: th.colors.surfaceActive,
+            primary: th.surfaces.primary,
+            primaryInk: th.surfaces.primaryInk,
+            accent: th.colors.accent,
+            danger: th.colors.danger,
+            dangerSoft: th.surfaces.dangerSoft,
+            dangerBorder: th.surfaces.dangerBorder,
+            success: th.colors.success,
+            fontSm: th.metrics.fontSm,
+            fontLg: th.metrics.fontLg,
+            controlSmH: th.metrics.controlSmH,
+            controlMdH: th.metrics.controlMdH,
+            iconBtnMin: th.metrics.iconBtnMin,
+            radiusSm: th.metrics.radiusSm,
+            radiusMd: th.metrics.radiusMd,
+            closeIconPath: ic.path,
+            closeIconViewBox: ic.viewBox,
+            closeIconStrokeWidth: ic.strokeWidth,
+            closeIconFlags: ic.flags,
+        }
+    })
+}
+
+/// Apply the active `Theme`'s Z-axis floating surface tokens (fill, subtle hairline border,
+/// radius, and restrained diffuse shadows — zero shadows if theme sets `panelShadows: Nil`).
+pub def themeFloatingSurface(v: View): View =
+    v |> bg(() -> (useTheme()).floating.panelBg)
+      |> border(() -> (useTheme()).floating.panelBorderWidth, () -> (useTheme()).floating.panelBorder)
+      |> radius(() -> (useTheme()).floating.panelRadius)
+      |> shadows(() -> (useTheme()).floating.panelShadows)
+
+/// Default theme-driven floating toast pill helper.
+pub def defaultToastSurface(item: ToastItem, dismiss: () -> Void): Void = {
+    let isDanger = item.toastTone == ToastDanger;
+    let isSuccess = item.toastTone == ToastSuccess;
+    let hasAction = strLen(item.toastActionLabel) > 0;
+    let _ = row(() -> {
+        if (isDanger || isSuccess) {
+            let _ = emptyBox()
+                |> width(6.0)
+                |> height(6.0)
+                |> radius(3.0)
+                |> bg(() -> {
+                    let th = useTheme();
+                    if (isDanger) th.colors.danger else th.colors.success
+                });
+            ()
+        };
+        let _ = text(item.toastMessage)
+            |> maxLines(1)
+            |> size(() -> (useTheme()).metrics.fontSm)
+            |> weight(500)
+            |> ink(() -> {
+                let th = useTheme();
+                if (isDanger) th.colors.danger else th.surfaces.primaryInk
+            })
+            |> testId("kit-toast-message");
+        if (hasAction) {
+            let _ = row(() -> {
+                let _ = text(item.toastActionLabel)
+                    |> maxLines(1)
+                    |> size(() -> (useTheme()).metrics.fontSm)
+                    |> weight(600)
+                    |> ink(() -> {
+                        let th = useTheme();
+                        if (isDanger) th.colors.danger else th.colors.accent
+                    });
+                ()
+            })
+                |> height(() -> (useTheme()).metrics.controlSmH)
+                |> padXY(10.0, 0.0)
+                |> alignMid
+                |> justifyMid
+                |> hoverBg(() -> {
+                    let th = useTheme();
+                    if (isDanger) th.surfaces.dangerBorder else withAlpha(th.surfaces.primaryInk, 28)
+                })
+                |> activeBg(() -> {
+                    let th = useTheme();
+                    if (isDanger) th.surfaces.dangerBorder else withAlpha(th.surfaces.primaryInk, 44)
+                })
+                |> radius(() -> (useTheme()).metrics.radiusSm)
+                |> cursor(CursorPointer)
+                |> onClick(() -> {
+                    dismiss();
+                    match item.toastOnAction {
+                        Some(cb) -> cb(),
+                        None -> (),
+                    }
+                })
+                |> testId("kit-toast-action");
+            ()
+        }
+    })
+        |> minHeight(() -> (useTheme()).metrics.controlMdH + 2.0)
+        |> padTRBL(4.0, if (hasAction) 6.0 else 14.0, 4.0, 14.0)
+        |> gap(10.0)
+        |> alignMid
+        |> bg(() -> {
+            let th = useTheme();
+            if (isDanger) th.surfaces.dangerSoft else th.surfaces.primary
+        })
+        |> border(if (isDanger) 1.0 else 0.0, () -> (useTheme()).surfaces.dangerBorder)
+        |> radius(() -> (useTheme()).metrics.radiusMd)
+        |> shadows(() -> (useTheme()).floating.panelShadows)
+        |> testId("kit-toast");
+    ()
+}
+
+/// Mount `carafe.overlay.toastHost` with the active `carafe_components.theme` bridge installed.
+pub def themedToastHost(
+    ctrl: ToastController,
+    renderToast: Option ((ToastItem, () -> Void) -> View / {Build, Env})
+): View / {Build, Env} = {
+    installCarafeThemeBridge();
+    toastHost(ctrl, renderToast)
+}
+
+/// Managed menu item ADT supporting optional leading `IconSpec`, shortcuts, disabled/danger states.
+pub data MenuItem {
+    MenuAction {
+        menuLabel: String,
+        menuIconSpec: Option IconSpec,
+        menuShortcutText: String,
+        menuIsDisabled: Bool,
+        menuIsDanger: Bool,
+        menuItemTestId: String,
+        menuOnSelect: () -> Void,
+    },
+    MenuDivider,
+}
+
+/// Standard action item inside a managed menu.
+pub def menuItem(label: String, onSelect: () -> Void): MenuItem = MenuAction {
+    menuLabel: label,
+    menuIconSpec: None,
+    menuShortcutText: "",
+    menuIsDisabled: false,
+    menuIsDanger: false,
+    menuItemTestId: "",
+    menuOnSelect: onSelect,
+}
+
+/// Action item with a leading vector icon.
+pub def menuItemIcon(spec: IconSpec, label: String, onSelect: () -> Void): MenuItem = MenuAction {
+    menuLabel: label,
+    menuIconSpec: Some(spec),
+    menuShortcutText: "",
+    menuIsDisabled: false,
+    menuIsDanger: false,
+    menuItemTestId: "",
+    menuOnSelect: onSelect,
+}
+
+/// Disabled action item (non-clickable, muted styling).
+pub def menuItemDisabled(label: String): MenuItem = MenuAction {
+    menuLabel: label,
+    menuIconSpec: None,
+    menuShortcutText: "",
+    menuIsDisabled: true,
+    menuIsDanger: false,
+    menuItemTestId: "",
+    menuOnSelect: () -> (),
+}
+
+/// Destructive `Danger` action item inside a managed menu.
+pub def menuDanger(label: String, onSelect: () -> Void): MenuItem = MenuAction {
+    menuLabel: label,
+    menuIconSpec: None,
+    menuShortcutText: "",
+    menuIsDisabled: false,
+    menuIsDanger: true,
+    menuItemTestId: "",
+    menuOnSelect: onSelect,
+}
+
+/// Destructive `Danger` action item with a leading vector icon.
+pub def menuDangerIcon(spec: IconSpec, label: String, onSelect: () -> Void): MenuItem = MenuAction {
+    menuLabel: label,
+    menuIconSpec: Some(spec),
+    menuShortcutText: "",
+    menuIsDisabled: false,
+    menuIsDanger: true,
+    menuItemTestId: "",
+    menuOnSelect: onSelect,
+}
+
+/// Hairline separator between menu groups.
+pub def menuDivider(): MenuItem = MenuDivider
+
+/// Pipeable modifier setting `disabled` on a `MenuItem`.
+pub def menuDisabled(flag: Bool): MenuItem -> MenuItem = (item: MenuItem) -> match item {
+    MenuAction { menuLabel, menuIconSpec, menuShortcutText, menuIsDisabled: _, menuIsDanger, menuItemTestId, menuOnSelect } ->
+        MenuAction { menuLabel: menuLabel, menuIconSpec: menuIconSpec, menuShortcutText: menuShortcutText, menuIsDisabled: flag, menuIsDanger: menuIsDanger, menuItemTestId: menuItemTestId, menuOnSelect: menuOnSelect },
+    MenuDivider -> MenuDivider,
+}
+
+/// Pipeable modifier setting a trailing keyboard shortcut hint on a `MenuItem`.
+pub def menuShortcut(s: String): MenuItem -> MenuItem = (item: MenuItem) -> match item {
+    MenuAction { menuLabel, menuIconSpec, menuShortcutText: _, menuIsDisabled, menuIsDanger, menuItemTestId, menuOnSelect } ->
+        MenuAction { menuLabel: menuLabel, menuIconSpec: menuIconSpec, menuShortcutText: s, menuIsDisabled: menuIsDisabled, menuIsDanger: menuIsDanger, menuItemTestId: menuItemTestId, menuOnSelect: menuOnSelect },
+    MenuDivider -> MenuDivider,
+}
+
+/// Pipeable modifier setting a leading icon on a `MenuItem`.
+pub def menuIcon(spec: IconSpec): MenuItem -> MenuItem = (item: MenuItem) -> match item {
+    MenuAction { menuLabel, menuIconSpec: _, menuShortcutText, menuIsDisabled, menuIsDanger, menuItemTestId, menuOnSelect } ->
+        MenuAction { menuLabel: menuLabel, menuIconSpec: Some(spec), menuShortcutText: menuShortcutText, menuIsDisabled: menuIsDisabled, menuIsDanger: menuIsDanger, menuItemTestId: menuItemTestId, menuOnSelect: menuOnSelect },
+    MenuDivider -> MenuDivider,
+}
+
+/// Pipeable modifier setting `testId` on a `MenuItem`.
+pub def menuTestId(tid: String): MenuItem -> MenuItem = (item: MenuItem) -> match item {
+    MenuAction { menuLabel, menuIconSpec, menuShortcutText, menuIsDisabled, menuIsDanger, menuItemTestId: _, menuOnSelect } ->
+        MenuAction { menuLabel: menuLabel, menuIconSpec: menuIconSpec, menuShortcutText: menuShortcutText, menuIsDisabled: menuIsDisabled, menuIsDanger: menuIsDanger, menuItemTestId: tid, menuOnSelect: menuOnSelect },
+    MenuDivider -> MenuDivider,
+}

@@ -10,7 +10,7 @@
 2. **Strict Effect & Layer Discipline**:
    - Keep `[lints] effect-l3 = "deny"` and `effect-accidental-l3 = "deny"` enabled in `sidra.toml`.
    - Keep the legacy `kit.sdr` out of this package — all controls use the pipeable `carafe_components.ui` API built on L1 DSL (`View / {Build, Env}`), `T.*` token lenses, and `carafe.motion.crossfadeReveal`.
-   - Dependencies flow strictly upward (`theme` -> `icon` -> `ui` -> `form`; `theme` -> `markdown`/`chart`). Never duplicate `carafe` core layout, gesture, overlay, or physics logic here.
+   - Dependencies flow strictly upward (`theme` -> `icon` -> `ui` -> `form`; `theme` -> `markdown`/`chart`; `theme` + `icon` -> `overlay`). Never duplicate `carafe` core layout, gesture, overlay, or physics logic here.
 3. **Visual Identity & Sidra Style**:
    - Zero gradients; zero shadows on flat content. Reserve soft diffuse shadows and translucent hairlines for floating surfaces (tooltips, menus, popovers, dialogs).
    - No `Mk*` constructor prefixes; use `cell`/`@`/`<-`.
