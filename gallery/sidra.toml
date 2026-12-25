@@ -1,4 +1,4 @@
-name = "carafe_components_gallery"
+name = "carafe_ui_gallery"
 version = "0.1.0"
 entry = "src/main.sdr"
 
@@ -8,7 +8,7 @@ effect-accidental-l3 = "deny"
 
 [deps]
 carafe = { git = "github.com/sidra-lang/carafe", rev = "4ab2b6c306930dd5d4afce65788034aed02bd273" }
-carafe_components = { path = ".." }
+carafe_ui = { path = ".." }
 
 [target.wasm-gc]
 owns_main = true

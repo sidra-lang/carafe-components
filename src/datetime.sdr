@@ -1,4 +1,4 @@
-// Carafe Components Layer 6 (`carafe_components.datetime`):
+// Carafe Components Layer 6 (`carafe_ui.datetime`):
 // Pure Gregorian calendar math + flat minimal `DatePicker` and `TimePicker` components
 // built on `carafe.overlay.popover` with full keyboard navigation, today highlight, and min/max clamping.
 //
@@ -24,11 +24,11 @@ use carafe.view.{
     onClick, onKey, testId
 }
 use carafe.dsl.{Build, empty, emptyBox, col, row, stack, text, switchView, buildList, emit}
-use carafe_components.theme.{T, tok}
-use carafe_components.icon.{IconSpec, iconCalendar, iconClock, iconChevronLeft, iconChevronRight}
-use carafe_components.a11y.{ariaRole, ariaExpanded, ariaSelected, focusVisibleRing}
-use carafe_components.overlay.installCarafeThemeBridge
-use carafe_components.ui.{IntoView, DisableTarget, disabled, disabledVal}
+use carafe_ui.theme.{T, tok}
+use carafe_ui.icon.{IconSpec, iconCalendar, iconClock, iconChevronLeft, iconChevronRight}
+use carafe_ui.a11y.{ariaRole, ariaExpanded, ariaSelected, focusVisibleRing}
+use carafe_ui.overlay.installCarafeThemeBridge
+use carafe_ui.ui.{IntoView, DisableTarget, disabled, disabledVal}
 
 // ============================================================================
 // Pure Data Types & Spec-First Verified Gregorian Calendar Kernels

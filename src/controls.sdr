@@ -1,4 +1,4 @@
-// Carafe Components Layer 6 (`carafe_components.controls`):
+// Carafe Components Layer 6 (`carafe_ui.controls`):
 // High-frequency flat selection & numeric range form controls:
 //   - `RadioGroup` (vertical/horizontal, roving keyboard nav, disabled items, structured ARIA)
 //   - `Slider` (single-value min/max/step, pointer click/drag, keyboard arrows/PageUp/PageDown/Home/End)
@@ -26,14 +26,14 @@ use carafe.view.{
     onClick, onDrag, onDragEnd, onDragCancel, onKey, testId
 }
 use carafe.dsl.{Build, empty, emptyBox, col, row, stack, text, when, buildList, emit}
-use carafe_components.theme.{T, tok}
-use carafe_components.a11y.{
+use carafe_ui.theme.{T, tok}
+use carafe_ui.a11y.{
     RovingOrientation, RovingVertical, RovingHorizontal, RovingBoth, RovingWrap,
     rovingFindEnabled, rovingHandleKey, rovingController, rovingSetEnabledFn, rovingSetActive,
     rovingActiveIndex, ariaRole, ariaChecked, focusVisibleRing
 }
-use carafe_components.feedback.progressPercentInt
-use carafe_components.ui.{IntoView, DisableTarget, disabled, disabledVal}
+use carafe_ui.feedback.progressPercentInt
+use carafe_ui.ui.{IntoView, DisableTarget, disabled, disabledVal}
 
 // ============================================================================
 // Spec-First Verified Slider & RangeSlider Kernels
@@ -136,7 +136,7 @@ pub verified def sliderStepInt(v: Int, minV: Int, maxV: Int, step: Int, deltaSte
 }
 
 /// Compute integer fill percentage in `[0, 100]` for a bounded slider.
-/// Reuses `carafe_components.feedback.progressPercentInt`.
+/// Reuses `carafe_ui.feedback.progressPercentInt`.
 pub verified def sliderPercentInt(v: Int, minV: Int, maxV: Int): Int
     requires minV >= -100000000 && maxV <= 100000000 && minV <= maxV
     ensures p -> p >= 0 && p <= 100

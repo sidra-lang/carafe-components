@@ -1,4 +1,4 @@
-// Carafe Layer 4 (`carafe_components.markdown`):
+// Carafe Layer 4 (`carafe_ui.markdown`):
 // Pure-Sidra minimalist flat Markdown renderer backed by `sidra-lang/markdown.sdr`.
 // Keeps zero parsing logic here: consumes `markdown`'s AST (`Document`, `Block`, `Inline`, `Options`)
 // and focuses strictly on reactive theme tokens (`MdStyle`), host extension slots (`MdHooks`),
@@ -38,7 +38,7 @@ use carafe.view.{
     wrap, selectable, textBlockRole, ink, onClick, onPaint, onPaintCacheable, testId
 }
 use carafe.reactive.{Env, readEnvInFrame}
-use carafe_components.theme.{Theme, ThemeColors, themeEnvKey, theme, useTheme}
+use carafe_ui.theme.{Theme, ThemeColors, themeEnvKey, theme, useTheme}
 use carafe.locale.uiLabels
 
 def mdSelectableText(src: String): View = {

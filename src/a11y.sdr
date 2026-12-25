@@ -1,4 +1,4 @@
-// Carafe Components Layer 6 (`carafe_components.a11y`):
+// Carafe Components Layer 6 (`carafe_ui.a11y`):
 // Unified keyboard roving navigation kernel, focus-visible ring helpers, and structured
 // ARIA state helpers backed by per-reactor `SlotKey` storage and synced onto `nodeAriaLabel`.
 // Zero host FFI; zero L3 / CPS promotion; Spec-First `verified def` kernels plugged directly
@@ -18,7 +18,7 @@ use carafe.tree.{
     setNodeFocusable, markNodePaintDirty
 }
 use carafe.view.{View, withNode, focusBorder, focusWithin}
-use carafe_components.theme.{T}
+use carafe_ui.theme.{T}
 
 // ============================================================================
 // Spec-First Verified Roving Navigation Kernels

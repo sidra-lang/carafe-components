@@ -1,11 +1,11 @@
-// Comprehensive headless test & contract suite for `carafe_components` (`sidra test`).
+// Comprehensive headless test & contract suite for `carafe_ui` (`sidra test`).
 // Covers all L6 modules:
-//   - `carafe_components.theme`: unified Theme, Light/Dark, ThemeScale, T.* Token lenses, DomainToken, Env isolation
-//   - `carafe_components.icon`: 1.5px optical-stroke vector icons (`OP_ICON`), reactive size/stroke/ink, overlay isolation
-//   - `carafe_components.ui`: pipeable modern Kit controls, disclosure crossfadeReveal, disabled/inert/Tab skip, minHit
-//   - `carafe_components.form`: zero-macro Generic `Choice` (tabs/choicePicker/choiceTag/choiceNames/hmrChoice) & two-way `Form`
-//   - `carafe_components.markdown`: AST/parser re-exports, flat minimalist renderer, lists/tasks/callouts/tables/math/hooks/Env
-//   - `carafe_components.chart`: GPU DisplayList charts (sparkline, bar, hbar, line, area, donut, scatter), hover tooltip
+//   - `carafe_ui.theme`: unified Theme, Light/Dark, ThemeScale, T.* Token lenses, DomainToken, Env isolation
+//   - `carafe_ui.icon`: 1.5px optical-stroke vector icons (`OP_ICON`), reactive size/stroke/ink, overlay isolation
+//   - `carafe_ui.ui`: pipeable modern Kit controls, disclosure crossfadeReveal, disabled/inert/Tab skip, minHit
+//   - `carafe_ui.form`: zero-macro Generic `Choice` (tabs/choicePicker/choiceTag/choiceNames/hmrChoice) & two-way `Form`
+//   - `carafe_ui.markdown`: AST/parser re-exports, flat minimalist renderer, lists/tasks/callouts/tables/math/hooks/Env
+//   - `carafe_ui.chart`: GPU DisplayList charts (sparkline, bar, hbar, line, area, donut, scatter), hover tooltip
 
 use std.control.{(|>)}
 use std.list.{listAny, listLen, listAppend}
@@ -45,7 +45,7 @@ use carafe.tester.{
 }
 use carafe.hmr.{hmrReset, hmrSaveSnapshot, hmrLoadSnapshot}
 
-use carafe_components.theme.{
+use carafe_ui.theme.{
     Theme, ThemeScale, ScaleCompact, ScaleTouch,
     TabStyle, TabUnderline, TabPill, TabBoxed,
     RowStyle, RowHairline, RowNone, RowInset,
@@ -55,7 +55,7 @@ use carafe_components.theme.{
     withThemeScale, withTabStyle, withRowStyle, withFieldStyle, withButtonBorder, withFloating,
     provideTheme, provideThemeEnv, withTheme, domainTok, T
 }
-use carafe_components.icon.{
+use carafe_ui.icon.{
     IconSpec, iconPath, iconFilled, iconFillStroke, withStrokeWidth, withViewBox,
     icon, iconSize, strokeWidth,
     iconChevronLeft, iconChevronRight, iconChevronUp, iconChevronDown, iconChevronsUpDown,
@@ -67,7 +67,7 @@ use carafe_components.icon.{
     iconSettings, iconBell, iconClock, iconSun, iconMoon, iconMessage, iconSparkles,
     iconInfo, iconAlertCircle, iconCheckCircle, iconSidebar, iconArchive, iconPin
 }
-use carafe_components.ui.{
+use carafe_ui.ui.{
     AsyncState, AsyncLoading, AsyncError, AsyncEmpty, AsyncReady, asyncListState,
     intoView, primary, subtle, ghost, danger, sm, md, lg, disabled, disabledVal, loading, loadingVal, ariaLabelOf,
     button, buttonDyn, iconButton, iconButtonDyn, textField, searchField,
@@ -79,7 +79,7 @@ use carafe_components.ui.{
     asyncView, checkbox, toggle, stepperInt, stepperFloat, segmented, splitPane,
     heading, mutedText, selectableText, divider, card, pressable, minHit
 }
-use carafe_components.form.{
+use carafe_ui.form.{
     Choice, Form, tabs, choicePicker, form, choiceTag, choiceNames, hmrChoice,
     formField, formFieldRequired, formFieldHelper, formFieldErrorDyn, formFieldTestId,
     passwordField, passwordInputTestId, passwordToggleTestId, passwordSyncMasked,
@@ -87,28 +87,28 @@ use carafe_components.form.{
     otpClampFocus, otpAdvanceFocus, otpRetreatFocus, otpBackspaceFocus, otpPasteNextFocus,
     otpFilterDigits, otpApplyPaste
 }
-use carafe_components.controls.{
+use carafe_ui.controls.{
     sliderClampInt, sliderSnapInt, sliderStepInt, sliderPercentInt, rangeNormalize, rangeSetLow, rangeSetHigh,
     sliderSnapFloat, rangeNormalizeFloat, sliderKeyDelta,
     radioOption, radioOptionDisabled, radioOptionTestId, radioGroup, radioHorizontal, radioTestId,
     slider, sliderInt, sliderStep, sliderWidth, sliderShowValue, sliderTestId,
     rangeSlider, rangeStep, rangeWidth, rangeShowValue, rangeTestId
 }
-use carafe_components.select.{
+use carafe_ui.select.{
     selectOption, selectOptionDisabled, selectOptionTestId,
     selectContainsFold, filterSelectOptions,
     select, selectClearable, selectWidth, selectTestId, selectPanelTestId,
     combobox, comboboxWidth, comboboxSearchTestId, comboboxPanelTestId, comboboxTestId,
     multiCombobox, multiComboboxWidth, multiComboboxSearchTestId, multiComboboxPanelTestId, multiComboboxTestId
 }
-use carafe_components.datetime.{
+use carafe_ui.datetime.{
     DateVal, TimeVal,
     isLeapYear, daysInMonth, clampDateTriple, dateShiftMonth, dayOfWeekInt,
     dateAddDays, dateInBounds, clampTimePair, timeAddMinutes, formatDateIso, formatTimeHm,
     datePicker, dateMin, dateMax, dateTestId, datePanelTestId,
     timePicker, timeMinuteStep, timeTestId, timePanelTestId
 }
-use carafe_components.markdown.{
+use carafe_ui.markdown.{
     AlignLeft, AlignCenter, AlignRight,
     CalloutTip, Heading, Paragraph, Rule, Quote, Callout, ListBlock, Table, CodeBlock, Custom,
     defaultOptions, withDisplayMath, withCustomFence,
@@ -116,12 +116,12 @@ use carafe_components.markdown.{
     inlinesPlainText, parseMarkdown, parseMarkdownWith, parseMarkdownInline, hasInlineMarkdown,
     markdownView, markdownViewWith, markdownToHtmlWith, markdownToPlainText
 }
-use carafe_components.chart.{
+use carafe_ui.chart.{
     ChartTone, ToneAuto, ToneBlue, ToneGreen, ToneAmber, TonePurple, ToneRed, ToneOrange, ToneMuted,
     ChartSeries, ChartItem, ScatterPoint, ScatterSeries, chartToneColor,
     sparkline, barChart, hbarChart, lineChart, areaChart, donutChart, scatterChart
 }
-use carafe_components.overlay.{
+use carafe_ui.overlay.{
     installCarafeThemeBridge, themeFloatingSurface, defaultToastSurface, themedToastHost,
     tooltipPlaceBelowInt, tooltipTopInt,
     dialog, alertDialog, dialogDescription, dialogBody,
@@ -137,7 +137,7 @@ use carafe_components.overlay.{
     contextMenu, contextMenuWidth, contextMenuPanelTestId, contextMenuScrimTestId,
     TooltipTop, TooltipBottom, tooltip, tooltipDelayMs, tooltipPlacement, tooltipTestId
 }
-use carafe_components.a11y.{
+use carafe_ui.a11y.{
     RovingForward, RovingBackward, RovingHome, RovingEnd,
     RovingWrap, RovingClamp, RovingVertical, RovingHorizontal, RovingBoth,
     RovingState, rovingStateValid, rovingClampIndex, rovingStepRaw, rovingNextCandidate, rovingScanDecision,
@@ -146,25 +146,25 @@ use carafe_components.a11y.{
     tabStop, focusVisibleRing, focusVisibleWithin, ariaStateOf,
     ariaFormatLabel, emptyAriaState, ariaRole, ariaExpanded, ariaSelected, ariaChecked, ariaInvalid, ariaBusy
 }
-use carafe_components.data_table.{
+use carafe_ui.data_table.{
     TableLeft, TableCenter, TableRight, SortNone, SortAsc, SortDesc, SortState, sortStateNone,
     dataColumn, dataColumnGrow, colAlignCenter, colAlignRight, colSortable, colTestId,
     tableClampColIdx, tableSortIndexValid, tableNextSortState, tableClampColWidth, tableEffectiveCmp, sortTableRows,
     dataTable, tableSortState, tableSingleSelect, tableMultiSelect, tableRowHeight, tableHeaderHeight, tableHeight,
     tableLoading, tableEmpty, tableOnRowClick, tableTestId
 }
-use carafe_components.tree_view.{
+use carafe_ui.tree_view.{
     treeLeaf, treeBranch, treeNodeIcon, treeNodeDisabled, treeNodeTestId,
     treeClampDepth, treeIndentPxInt, treeSafeIndex, treeParentTargetIdx, flattenTree,
     treeView, treeSelected, treeOnSelect, treeIndent, treeMaxDepth, treeRowHeight, treeTestId
 }
-use carafe_components.command_palette.{
+use carafe_ui.command_palette.{
     PaletteHeader, PaletteCommand,
     commandItem, cmdGroup, cmdSubtitle, cmdKeywords, cmdShortcut, cmdIcon, cmdDisabled, cmdTestId,
     paletteClampActiveIdx, filterCommandItems, buildPaletteEntries,
     commandPalette, palettePlaceholder, paletteEmptyText, palettePanelTestId, paletteSearchTestId
 }
-use carafe_components.structure.{
+use carafe_ui.structure.{
     AccordionSingle, AccordionMultiple,
     accordionItem, accSubtitle, accDisabled, accTestId, accordionNextExpanded,
     accordion, accordionSingle, accordionMultiple, accordionTestId,
@@ -179,7 +179,7 @@ use carafe_components.structure.{
     pageTotalFromItems, pageClamp, pageWindowStart, pageWindowEnd, pageRangeValid, paginationBuildItems,
     pagination, paginationSiblings, paginationTestId
 }
-use carafe_components.feedback.{
+use carafe_ui.feedback.{
     progressClampRatio, progressPercentInt, progressRatioToPercent, progressIndeterminateSpanInt,
     ProgressAccent, ProgressSuccess, ProgressWarning, ProgressDanger,
     progress, progressVal, progressIndeterminate, progressMax, progressTone,
@@ -302,7 +302,7 @@ def testGenericTabsAndForm(): Void = {
     let pickT = testerNewDsl(400.0, 120.0, () -> choicePicker(activeTab));
     let _ = testerStep(pickT);
     assert(testerHasDrawnText(pickT, "Overview"));
-    printLn("[PASS] carafe_components.form (Generic Choice tabs, choicePicker, choiceTag/choiceNames, hmrChoice, two-way Form)")
+    printLn("[PASS] carafe_ui.form (Generic Choice tabs, choicePicker, choiceTag/choiceNames, hmrChoice, two-way Form)")
 }
 
 // ============================================================================
@@ -448,7 +448,7 @@ def testVectorIcons(): Void = {
             Nil -> (),
         }
     };
-    printLn("[PASS] carafe_components.icon (OP_ICON stream, reactive size/stroke/ink, overlay isolation, 50 built-in icons)")
+    printLn("[PASS] carafe_ui.icon (OP_ICON stream, reactive size/stroke/ink, overlay isolation, 50 built-in icons)")
 }
 
 // ============================================================================
@@ -712,7 +712,7 @@ def testMarkdownParserAndRenderer(): Void = {
     let customBlocks = parseMarkdownWith("```mermaid\ngraph LR; A-->B\n```", customOpts);
     assert(match customBlocks { Cons(Custom { kind: "mermaid", payload: _ }, Nil) -> true, _ -> false });
 
-    printLn("[PASS] carafe_components.markdown (parser, flat renderer, hooks, math, Env isolation, owner cleanup)")
+    printLn("[PASS] carafe_ui.markdown (parser, flat renderer, hooks, math, Env isolation, owner cleanup)")
 }
 
 // ============================================================================
@@ -807,7 +807,7 @@ def testNativeGpuCharts(): Void = {
     setDarkTheme(false);
     let _ = testerStep(t);
     assert(vecLen(testerScrollFaults(t)) == 0);
-    printLn("[PASS] carafe_components.chart (7 chart types, hover tooltip, dark mode, 0 OP_IMAGE, 0 scroll faults)")
+    printLn("[PASS] carafe_ui.chart (7 chart types, hover tooltip, dark mode, 0 OP_IMAGE, 0 scroll faults)")
 }
 
 // ============================================================================
@@ -1109,7 +1109,7 @@ def testThemeAndModernUiKit(): Void = {
     let _ = testerStep(mhFloorT);
     assert((testerBounds(mhFloorT, "r2-minhit")).w >= 69.9 && (testerBounds(mhFloorT, "r2-minhit")).w <= 70.1);
 
-    printLn("[PASS] carafe_components.theme & carafe_components.ui (Token lenses, DomainToken, modern Kit, disclosure, regressions)")
+    printLn("[PASS] carafe_ui.theme & carafe_ui.ui (Token lenses, DomainToken, modern Kit, disclosure, regressions)")
 }
 
 def testExtraUiControls(): Void = {
@@ -1148,7 +1148,7 @@ def testExtraUiControls(): Void = {
     assert(testerHasDrawnText(extraT, "Selectable body"));
     assert(testerHasDrawnText(extraT, "Left"));
     assert(testerHasDrawnText(extraT, "Right"));
-    printLn("[PASS] carafe_components.ui extra controls (checkbox, toggle, stepperInt, stepperFloat, segmented, card, heading, divider, mutedText, selectableText, splitPane)")
+    printLn("[PASS] carafe_ui.ui extra controls (checkbox, toggle, stepperInt, stepperFloat, segmented, card, heading, divider, mutedText, selectableText, splitPane)")
 }
 
 def testOverlayHelpersAndBridge(): Void = {
@@ -1170,7 +1170,7 @@ def testOverlayHelpersAndBridge(): Void = {
     let _ = testerStep(t);
     assert(carafe.tree.treeBgColor(t.rt.tree) == (defaultThemeDark()).colors.canvas);
     setDarkTheme(false);
-    printLn("[PASS] carafe_components.overlay (installCarafeThemeBridge, themeFloatingSurface, MenuItem builders)")
+    printLn("[PASS] carafe_ui.overlay (installCarafeThemeBridge, themeFloatingSurface, MenuItem builders)")
 }
 
 def testA11yAndRovingNavigation(): Void = {
@@ -1269,7 +1269,7 @@ def testA11yAndRovingNavigation(): Void = {
     let _ = testerStep(aT);
     let lbl = testerAriaLabel(aT, "a11y-btn");
     assert(strContains(lbl, "expanded") && strContains(lbl, "selected") && strContains(lbl, "unchecked") && strContains(lbl, "invalid") && strContains(lbl, "busy"));
-    printLn("[PASS] carafe_components.a11y (verified roving kernels, skip-disabled scan, controller, focus-visible, ARIA state sync)")
+    printLn("[PASS] carafe_ui.a11y (verified roving kernels, skip-disabled scan, controller, focus-visible, ARIA state sync)")
 }
 
 def testFeedbackQuartet(): Void = {
@@ -1364,7 +1364,7 @@ def testFeedbackQuartet(): Void = {
     testerAdvanceMs(fT, 120);
     assert(match testerFindTag(fT, "fb-spin-md") { Some(_) -> true, None -> false });
     testerSetReducedMotion(fT, false);
-    printLn("[PASS] carafe_components.feedback (progress linear/ring/indeterminate, spinner sm/md/lg, skeleton, alert/banner)")
+    printLn("[PASS] carafe_ui.feedback (progress linear/ring/indeterminate, spinner sm/md/lg, skeleton, alert/banner)")
 }
 
 def testDialogsMenusAndTooltips(): Void = {
@@ -1557,7 +1557,7 @@ def testDialogsMenusAndTooltips(): Void = {
     let _ = testerSettleAnims(ttT);
     assert(match testerFindTag(ttT, "tt-tip") { None -> true, Some(_) -> false });
 
-    printLn("[PASS] carafe_components.overlay (Dialog, AlertDialog, DropdownMenu roving/submenu, ContextMenu clamp, Tooltip delay)")
+    printLn("[PASS] carafe_ui.overlay (Dialog, AlertDialog, DropdownMenu roving/submenu, ContextMenu clamp, Tooltip delay)")
 }
 
 def testWave2RadioAndSliders(): Void = {
@@ -1662,7 +1662,7 @@ def testWave2RadioAndSliders(): Void = {
     testerDrag(sT, rb.x + rb.w * 0.2, rb.y + rb.h * 0.5, rb.x + rb.w - 2.0, rb.y + rb.h * 0.5);
     assert(get(rLo) <= get(rHi) && get(rLo) == get(rHi));
 
-    printLn("[PASS] carafe_components.controls (RadioGroup, Slider, SliderInt, RangeSlider verified kernels & interactions)")
+    printLn("[PASS] carafe_ui.controls (RadioGroup, Slider, SliderInt, RangeSlider verified kernels & interactions)")
 }
 
 def testWave2SelectAndCombobox(): Void = {
@@ -1728,7 +1728,7 @@ def testWave2SelectAndCombobox(): Void = {
     let _ = testerStep(scT);
     assert(get(multiSig) == ["jp"]);
 
-    printLn("[PASS] carafe_components.select (Select, Combobox filter, MultiCombobox chips & roving keyboard nav)")
+    printLn("[PASS] carafe_ui.select (Select, Combobox filter, MultiCombobox chips & roving keyboard nav)")
 }
 
 def testWave2DateAndTimePickers(): Void = {
@@ -1820,7 +1820,7 @@ def testWave2DateAndTimePickers(): Void = {
     let _ = testerSettleAnims(dtT);
     assert(testerHasDrawnText(dtT, "09:00"));
 
-    printLn("[PASS] carafe_components.datetime (DatePicker, TimePicker verified Gregorian/time kernels & interactions)")
+    printLn("[PASS] carafe_ui.datetime (DatePicker, TimePicker verified Gregorian/time kernels & interactions)")
 }
 
 def testWave2FormFieldPasswordOtp(): Void = {
@@ -1909,7 +1909,7 @@ def testWave2FormFieldPasswordOtp(): Void = {
     assert(get(otpSig) == "987654");
     assert(@completed == "987654");
 
-    printLn("[PASS] carafe_components.form Wave 2 (FormField, PasswordField mask/toggle, OTPInput verified focus/paste/backspace)")
+    printLn("[PASS] carafe_ui.form Wave 2 (FormField, PasswordField mask/toggle, OTPInput verified focus/paste/backspace)")
 }
 
 data TableSampleRow {
@@ -2039,7 +2039,7 @@ def testWave3DataTable(): Void = {
     assert(testerHasDrawnText(dtT, "Name"));
     assert(testerHasDrawnText(dtT, "Empty table"));
 
-    printLn("[PASS] carafe_components.data_table (virtualList, sort rotation verified kernels, multi-select, loading/empty)")
+    printLn("[PASS] carafe_ui.data_table (virtualList, sort rotation verified kernels, multi-select, loading/empty)")
 }
 
 def testWave3TreeView(): Void = {
@@ -2110,7 +2110,7 @@ def testWave3TreeView(): Void = {
     let _ = testerStep(tvT);
     assert(!testerHasDrawnText(tvT, "button.sdr"));
 
-    printLn("[PASS] carafe_components.tree_view (verified depth/indent/index kernels, expand/collapse, keyboard nav, ARIA)")
+    printLn("[PASS] carafe_ui.tree_view (verified depth/indent/index kernels, expand/collapse, keyboard nav, ARIA)")
 }
 
 def testWave3CommandPalette(): Void = {
@@ -2171,7 +2171,7 @@ def testWave3CommandPalette(): Void = {
     let _ = testerSettleAnims(cpT);
     assert(!get(openSig));
 
-    printLn("[PASS] carafe_components.command_palette (filter, grouping, shortcuts, disabled-skip roving, Enter/ESC)")
+    printLn("[PASS] carafe_ui.command_palette (filter, grouping, shortcuts, disabled-skip roving, Enter/ESC)")
 }
 
 def testWave3StructureWidgets(): Void = {
@@ -2309,11 +2309,11 @@ def testWave3StructureWidgets(): Void = {
     let _ = testerStep(stT);
     assert(get(pageSig) == 10);
 
-    printLn("[PASS] carafe_components.structure (Accordion, AvatarGroup, Tag/Chip, Breadcrumb, Pagination)")
+    printLn("[PASS] carafe_ui.structure (Accordion, AvatarGroup, Tag/Chip, Breadcrumb, Pagination)")
 }
 
 def testWave4IconsAndA11yThemes(): Void = {
-    let all = carafe_components.icon.allBuiltinIcons();
+    let all = carafe_ui.icon.allBuiltinIcons();
     let total = listLen(all);
     assert(total >= 150);
 
@@ -2332,8 +2332,8 @@ def testWave4IconsAndA11yThemes(): Void = {
     };
 
     // High-contrast themes preserve flat minimalism and mark highContrast == true.
-    let lhc = carafe_components.theme.defaultThemeLightHighContrast();
-    let dhc = carafe_components.theme.defaultThemeDarkHighContrast();
+    let lhc = carafe_ui.theme.defaultThemeLightHighContrast();
+    let dhc = carafe_ui.theme.defaultThemeDarkHighContrast();
     assert(!lhc.isDark);
     assert(lhc.highContrast);
     assert(lhc.colors.ink != lhc.colors.canvas);
@@ -2345,48 +2345,48 @@ def testWave4IconsAndA11yThemes(): Void = {
     assert(listLen(dhc.floating.panelShadows) == 0);
 
     // reducedMotion lens keeps Theme.reducedMotion and Theme.motion.reducedMotion synchronized.
-    let rmTh = lhc |> carafe_components.theme.withReducedMotion(true);
+    let rmTh = lhc |> carafe_ui.theme.withReducedMotion(true);
     assert(rmTh.reducedMotion);
     assert(rmTh.motion.reducedMotion);
-    let noRmTh = rmTh |> carafe_components.theme.withReducedMotion(false);
+    let noRmTh = rmTh |> carafe_ui.theme.withReducedMotion(false);
     assert(!noRmTh.reducedMotion);
     assert(!noRmTh.motion.reducedMotion);
 
     // Global signals sync cleanly.
-    carafe_components.theme.setHighContrast(true);
-    assert(carafe_components.theme.themeHighContrast());
-    assert((carafe_components.theme.useTheme()).highContrast);
-    carafe_components.theme.setDarkTheme(true);
-    assert((carafe_components.theme.useTheme()).isDark);
-    assert((carafe_components.theme.useTheme()).highContrast);
-    carafe_components.theme.setHighContrast(false);
-    carafe_components.theme.setDarkTheme(false);
-    assert(!carafe_components.theme.themeHighContrast());
+    carafe_ui.theme.setHighContrast(true);
+    assert(carafe_ui.theme.themeHighContrast());
+    assert((carafe_ui.theme.useTheme()).highContrast);
+    carafe_ui.theme.setDarkTheme(true);
+    assert((carafe_ui.theme.useTheme()).isDark);
+    assert((carafe_ui.theme.useTheme()).highContrast);
+    carafe_ui.theme.setHighContrast(false);
+    carafe_ui.theme.setDarkTheme(false);
+    assert(!carafe_ui.theme.themeHighContrast());
 
-    carafe_components.theme.setThemeReducedMotion(true);
-    assert(carafe_components.theme.themeReducedMotion());
-    assert((carafe_components.theme.useTheme()).reducedMotion);
+    carafe_ui.theme.setThemeReducedMotion(true);
+    assert(carafe_ui.theme.themeReducedMotion());
+    assert((carafe_ui.theme.useTheme()).reducedMotion);
     assert(carafe.anim.reducedMotion());
-    carafe_components.theme.setThemeReducedMotion(false);
-    assert(!carafe_components.theme.themeReducedMotion());
+    carafe_ui.theme.setThemeReducedMotion(false);
+    assert(!carafe_ui.theme.themeReducedMotion());
     assert(!carafe.anim.reducedMotion());
 
     // Feedback widgets respect scoped Theme.reducedMotion without throwing.
     let stT = testerNewDsl(640.0, 480.0, () -> {
-        carafe_components.theme.provideTheme(
-            carafe_components.theme.defaultThemeLightHighContrast()
-                |> carafe_components.theme.withReducedMotion(true),
+        carafe_ui.theme.provideTheme(
+            carafe_ui.theme.defaultThemeLightHighContrast()
+                |> carafe_ui.theme.withReducedMotion(true),
             () -> {
-                let _ = carafe_components.ui.intoView(carafe_components.feedback.spinner());
-                let _ = carafe_components.ui.intoView(carafe_components.feedback.skeletonLine(120.0));
-                let _ = carafe_components.ui.intoView(carafe_components.feedback.progressIndeterminate());
-                let _ = carafe_components.ui.intoView(carafe_components.feedback.alert("HC") |> carafe_components.feedback.alertOpen(signal(true)));
+                let _ = carafe_ui.ui.intoView(carafe_ui.feedback.spinner());
+                let _ = carafe_ui.ui.intoView(carafe_ui.feedback.skeletonLine(120.0));
+                let _ = carafe_ui.ui.intoView(carafe_ui.feedback.progressIndeterminate());
+                let _ = carafe_ui.ui.intoView(carafe_ui.feedback.alert("HC") |> carafe_ui.feedback.alertOpen(signal(true)));
                 carafe.dsl.empty()
             }
         )
     });
     let _ = testerStep(stT);
-    printLn("[PASS] carafe_components.wave4 (174 icons, WCAG AAA HC themes, reducedMotion linkage)")
+    printLn("[PASS] carafe_ui.wave4 (174 icons, WCAG AAA HC themes, reducedMotion linkage)")
 }
 
 def main(): Void = {
@@ -2409,5 +2409,5 @@ def main(): Void = {
     testWave3CommandPalette();
     testWave3StructureWidgets();
     testWave4IconsAndA11yThemes();
-    printLn("ALL carafe_components tests passed.")
+    printLn("ALL carafe_ui tests passed.")
 }

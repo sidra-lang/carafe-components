@@ -1,6 +1,6 @@
-# AGENTS.md — `carafe-components` Conventions
+# AGENTS.md — `carafe-ui` Conventions
 
-`carafe-components` (`sidra.toml` package name `carafe_components`) is the standalone pure-Sidra L6 component library extracted from `sidra-lang/carafe`.
+`carafe-ui` (`sidra.toml` package name `carafe_ui`) is the standalone pure-Sidra L6 component library extracted from `sidra-lang/carafe`.
 
 ## Architecture & Invariants
 
@@ -9,7 +9,7 @@
    - Zero platform host code (`host/`) belongs in this repository.
 2. **Strict Effect & Layer Discipline**:
    - Keep `[lints] effect-l3 = "deny"` and `effect-accidental-l3 = "deny"` enabled in `sidra.toml`.
-   - Keep the legacy `kit.sdr` out of this package — all controls use the pipeable `carafe_components.ui` API built on L1 DSL (`View / {Build, Env}`), `T.*` token lenses, and `carafe.motion.crossfadeReveal`.
+   - Keep the legacy `kit.sdr` out of this package — all controls use the pipeable `carafe_ui.ui` API built on L1 DSL (`View / {Build, Env}`), `T.*` token lenses, and `carafe.motion.crossfadeReveal`.
    - Dependencies flow strictly upward (`theme` -> `icon` -> `ui` -> `form`; `theme` -> `markdown`/`chart`; `theme` + `icon` -> `overlay`). Never duplicate `carafe` core layout, gesture, overlay, or physics logic here.
 3. **Visual Identity & Sidra Style**:
    - Zero gradients; zero shadows on flat content. Reserve soft diffuse shadows and translucent hairlines for floating surfaces (tooltips, menus, popovers, dialogs).
@@ -22,7 +22,7 @@
 ```sh
 MACOSX_DEPLOYMENT_TARGET=14.0 sidra check
 MACOSX_DEPLOYMENT_TARGET=14.0 sidra verify --timeout 15000
-MACOSX_DEPLOYMENT_TARGET=14.0 sidra doc carafe_components >/dev/null
+MACOSX_DEPLOYMENT_TARGET=14.0 sidra doc carafe_ui >/dev/null
 MACOSX_DEPLOYMENT_TARGET=14.0 sidra test
-MACOSX_DEPLOYMENT_TARGET=14.0 sidra build --target wasm-gc -o build/carafe_components.wasm
+MACOSX_DEPLOYMENT_TARGET=14.0 sidra build --target wasm-gc -o build/carafe_ui.wasm
 ```

@@ -1,4 +1,4 @@
-// Carafe Layer 4 (`carafe_components.theme`):
+// Carafe Layer 4 (`carafe_ui.theme`):
 // Single unified modern `Theme` + first-class `Token a` Lens + extensible `DomainToken` helpers.
 // Flat, crisp solid-fill and 1px hairline Light/Dark design tokens backed by L1 `effect Env`
 // (`r.envFrame` single source of truth — zero legacy `Context` global registrations).
@@ -179,52 +179,52 @@ instance Live Theme Theme {
     def liveRead(t: Theme): Theme = t
 }
 
-/// Crisp flat Light palette (pure neutral Vercel/Zinc paper, deep ink, 1px hairline borders).
+/// Crisp Linear Warm Paper Light palette (multi-step cool paper grays, translucent hairlines, indigo accent).
 pub def themeLight(): ThemeColors = ThemeColors {
     isDark: false,
-    canvas: hex(0xFAFAFA),
+    canvas: hex(0xF7F8F9),
     surface: hex(0xFFFFFF),
-    surfaceAlt: hex(0xF4F4F5),
-    surfaceHover: hex(0xECECEE),
-    surfaceActive: hex(0xE4E4E7),
-    border: hex(0xE4E4E7),
-    borderStrong: hex(0xD4D4D8),
-    ink: hex(0x09090B),
-    inkMuted: hex(0x52525B),
-    inkSubtle: hex(0x71717A),
-    accent: hex(0x2563EB),
-    accentHover: hex(0x1D4ED8),
-    accentActive: hex(0x1E40AF),
+    surfaceAlt: hex(0xFAFAFB),
+    surfaceHover: hex(0xF4F5F7),
+    surfaceActive: hex(0xEAECEF),
+    border: rgba(0, 0, 0, 19),
+    borderStrong: rgba(0, 0, 0, 34),
+    ink: hex(0x0F1011),
+    inkMuted: hex(0x575B66),
+    inkSubtle: hex(0x828794),
+    accent: hex(0x4E5AC0),
+    accentHover: hex(0x434EA8),
+    accentActive: hex(0x394394),
     accentInk: hex(0xFFFFFF),
-    accentSoft: hex(0xEFF6FF),
+    accentSoft: rgba(78, 90, 192, 26),
     danger: hex(0xCF222E),
-    success: hex(0x15803D),
-    selection: withAlpha(hex(0x2563EB), 48),
-    scrollThumb: withAlpha(hex(0x71717A), 96),
+    success: hex(0x168A4A),
+    selection: withAlpha(hex(0x4E5AC0), 46),
+    scrollThumb: rgba(0, 0, 0, 44),
 }
 
-/// Crisp flat Dark palette (obsidian neutral charcoal, stark ink, crisp 1px borders).
+/// Signature Linear Obsidian Dark palette (deep obsidian slate layers, translucent cold-white hairlines, #5E6AD2 indigo).
 pub def themeDark(): ThemeColors = ThemeColors {
     isDark: true,
-    canvas: hex(0x0A0A0B),
-    surface: hex(0x111113),
-    surfaceAlt: hex(0x18181B),
-    surfaceHover: hex(0x222225),
-    surfaceActive: hex(0x2C2C30),
-    border: hex(0x27272A),
-    borderStrong: hex(0x3F3F46),
-    ink: hex(0xFAFAFA),
-    inkMuted: hex(0xA1A1AA),
-    inkSubtle: hex(0x71717A),
-    accent: hex(0x3B82F6),
-    accentHover: hex(0x2563EB),
-    accentActive: hex(0x1D4ED8),
+    canvas: hex(0x08090A),
+    surface: hex(0x0F1011),
+    surfaceAlt: hex(0x141518),
+    surfaceHover: hex(0x1B1C20),
+    surfaceActive: hex(0x22242A),
+    border: rgba(255, 255, 255, 18),
+    borderStrong: rgba(255, 255, 255, 32),
+    ink: hex(0xF7F8F8),
+    inkMuted: hex(0x9BA1A6),
+    inkSubtle: hex(0x6B7280),
+    accent: hex(0x5E6AD2),
+    accentHover: hex(0x6C78E0),
+    accentActive: hex(0x4E5AC0),
     accentInk: hex(0xFFFFFF),
-    accentSoft: hex(0x172554),
+    accentSoft: rgba(94, 106, 210, 42),
     danger: hex(0xE5484D),
     success: hex(0x30A46C),
-    selection: withAlpha(hex(0x3B82F6), 68),
-    scrollThumb: withAlpha(hex(0xA1A1AA), 96),
+    selection: withAlpha(hex(0x5E6AD2), 68),
+    scrollThumb: rgba(255, 255, 255, 42),
 }
 
 /// WCAG AAA minimalist flat Light High Contrast palette (zero gradients, crisp 1px/1.5px borders).
@@ -278,29 +278,29 @@ pub def themeDarkHighContrast(): ThemeColors = ThemeColors {
 /// Built-in metrics preset for `ScaleCompact` (desktop pointer) or `ScaleTouch` (mobile/tablet hit targets).
 pub def themeMetricsFor(scale: ThemeScale): ThemeMetrics = match scale {
     ScaleCompact -> ThemeMetrics {
-        radiusSm: 6.0,
+        radiusSm: 5.0,
         radiusMd: 6.0,
-        radiusLg: 10.0,
+        radiusLg: 8.0,
         radiusPill: 999.0,
-        fontXs: 11.5,
-        fontSm: 12.5,
-        fontMd: 13.5,
-        fontLg: 15.5,
-        fontXl: 20.0,
+        fontXs: 11.0,
+        fontSm: 12.0,
+        fontMd: 13.0,
+        fontLg: 15.0,
+        fontXl: 19.0,
         lineHeight: 1.48,
         spaceXs: 4.0,
         spaceSm: 8.0,
         spaceMd: 12.0,
         spaceLg: 16.0,
         spaceXl: 24.0,
-        controlSmH: 28.0,
-        controlMdH: 32.0,
-        controlLgH: 38.0,
-        iconBtnMin: 30.0,
-        rowMinH: 42.0,
-        menuItemH: 32.0,
-        tabH: 36.0,
-        fieldH: 34.0,
+        controlSmH: 26.0,
+        controlMdH: 30.0,
+        controlLgH: 34.0,
+        iconBtnMin: 26.0,
+        rowMinH: 38.0,
+        menuItemH: 28.0,
+        tabH: 32.0,
+        fieldH: 30.0,
     },
     ScaleTouch -> ThemeMetrics {
         radiusSm: 6.0,
@@ -359,12 +359,12 @@ pub def defaultThemeStyle(): ThemeStyle = ThemeStyle {
 /// Derive a complete unified `Theme` from a base `ThemeColors` palette and interaction `ThemeScale`.
 pub def themeFrom(base: ThemeColors, scale: ThemeScale): Theme = {
     let dark = base.isDark;
-    let borderSubtle = if (dark) mixColor(base.canvas, base.border, 0.72) else mixColor(base.surface, base.border, 0.65);
-    let selectedBg = if (dark) mixColor(base.surfaceAlt, base.surfaceHover, 0.55) else mixColor(base.surfaceAlt, base.surfaceHover, 0.45);
-    let primaryBg = base.ink;
-    let primaryHover = if (dark) mixColor(base.ink, base.canvas, 0.12) else mixColor(base.ink, base.surface, 0.16);
-    let primaryActive = if (dark) mixColor(base.ink, base.canvas, 0.22) else mixColor(base.ink, base.surface, 0.26);
-    let primaryInk = if (dark) base.canvas else base.surface;
+    let borderSubtle = if (dark) rgba(255, 255, 255, 14) else rgba(0, 0, 0, 14);
+    let selectedBg = if (dark) hex(0x1B1C20) else hex(0xF0F1F4);
+    let primaryBg = base.accent;
+    let primaryHover = base.accentHover;
+    let primaryActive = base.accentActive;
+    let primaryInk = base.accentInk;
     let m = themeMetricsFor(scale);
     Theme {
         isDark: dark,
@@ -376,27 +376,27 @@ pub def themeFrom(base: ThemeColors, scale: ThemeScale): Theme = {
             borderSubtle: borderSubtle,
             focusBorder: base.accent,
             surfaceSelected: selectedBg,
-            inkInverse: primaryInk,
+            inkInverse: if (dark) base.canvas else base.surface,
             primary: primaryBg,
             primaryHover: primaryHover,
             primaryActive: primaryActive,
             primaryInk: primaryInk,
-            dangerHover: if (dark) hex(0x3B181C) else hex(0xFEE2E2),
-            dangerActive: if (dark) hex(0x4A1D22) else hex(0xFECACA),
+            dangerHover: if (dark) rgba(229, 72, 77, 48) else rgba(207, 34, 46, 26),
+            dangerActive: if (dark) rgba(229, 72, 77, 64) else rgba(207, 34, 46, 38),
             dangerInk: base.danger,
-            dangerSoft: if (dark) hex(0x2A1215) else hex(0xFEF2F2),
-            dangerBorder: if (dark) hex(0x5C2327) else hex(0xFECACA),
-            successSoft: if (dark) hex(0x0F291E) else hex(0xF0FDF4),
-            warning: if (dark) hex(0xE5A000) else hex(0xA16207),
-            warningSoft: if (dark) hex(0x271E0C) else hex(0xFEFCE8),
+            dangerSoft: if (dark) rgba(229, 72, 77, 28) else rgba(207, 34, 46, 16),
+            dangerBorder: if (dark) rgba(229, 72, 77, 72) else rgba(207, 34, 46, 52),
+            successSoft: if (dark) rgba(48, 164, 108, 30) else rgba(22, 138, 74, 18),
+            warning: if (dark) hex(0xE5A000) else hex(0x9A6700),
+            warningSoft: if (dark) rgba(229, 160, 0, 28) else rgba(154, 103, 0, 18),
         },
         floating: ThemeFloating {
-            panelBg: floatingFill(dark),
-            panelBorder: floatingStroke(dark),
-            panelBorderWidth: 0.75,
-            panelRadius: 12.0,
+            panelBg: if (dark) hex(0x16171B) else floatingFill(false),
+            panelBorder: if (dark) rgba(255, 255, 255, 32) else rgba(0, 0, 0, 24),
+            panelBorderWidth: 1.0,
+            panelRadius: 10.0,
             panelShadows: floatingShadows(dark),
-            scrim: if (dark) rgba(0, 0, 0, 148) else rgba(15, 17, 21, 96),
+            scrim: if (dark) rgba(0, 0, 0, 164) else rgba(15, 16, 17, 84),
         },
         metrics: m,
         typography: themeTypographyFromMetrics(m),

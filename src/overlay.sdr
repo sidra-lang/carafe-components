@@ -1,4 +1,4 @@
-// Carafe Components Overlay Layer (`carafe_components.overlay`):
+// Carafe Components Overlay Layer (`carafe_ui.overlay`):
 // Theme- and icon-aware overlay helpers + complete finished overlay & menu components:
 //   - `installCarafeThemeBridge`, `themeFloatingSurface`, `defaultToastSurface`, `themedToastHost`
 //   - `Dialog` / `AlertDialog` (built on `carafe.overlay.modal`: ESC, backdrop, primary/secondary/danger, motion)
@@ -49,14 +49,14 @@ use carafe.view.{
     size, lineHeight, weight, bold, wrap, maxLines, ink, cursor, ariaLabel,
     onClick, onHover, onKey, testId
 }
-use carafe_components.icon.{IconSpec, iconSize, iconClose, iconCheck, iconChevronRight}
-use carafe_components.theme.{T, themeSignal, useTheme, setDarkTheme, tok}
-use carafe_components.a11y.{
+use carafe_ui.icon.{IconSpec, iconSize, iconClose, iconCheck, iconChevronRight}
+use carafe_ui.theme.{T, themeSignal, useTheme, setDarkTheme, tok}
+use carafe_ui.a11y.{
     RovingDir, RovingForward, RovingBackward, RovingHome, RovingEnd,
     RovingWrap, RovingClamp, RovingVertical,
     rovingFindEnabled, rovingHandleKey, ariaRole, ariaExpanded, ariaChecked, ariaSelected
 }
-use carafe_components.ui.{
+use carafe_ui.ui.{
     IntoView, intoView, button, primary, subtle, ghost, danger, disabled, loading,
     ariaLabelOf, sm
 }
@@ -65,10 +65,10 @@ use carafe_components.ui.{
 // Core Theme Bridge & Floating Surface Helpers
 // ============================================================================
 
-/// Register `carafe_components.theme` and `iconClose()` into `carafe` core's headless
+/// Register `carafe_ui.theme` and `iconClose()` into `carafe` core's headless
 /// `CoreThemeHooks` and `CoreOverlayStyle` slots so `Runtime` background, scrollbar tint,
 /// `adaptiveSplit` hairline, HMR `__carafe.dark` snapshot/restore, and default `modal`/`sheet`/`toast`
-/// visuals track `carafe_components.theme` automatically.
+/// visuals track `carafe_ui.theme` automatically.
 pub def installCarafeThemeBridge(): Void = {
     registerCoreThemeHooks(CoreThemeHooks {
         isDark: () -> (peek(themeSignal())).isDark,
@@ -201,7 +201,7 @@ pub def defaultToastSurface(item: ToastItem, dismiss: () -> Void): Void = {
     ()
 }
 
-/// Mount `carafe.overlay.toastHost` with the active `carafe_components.theme` bridge installed.
+/// Mount `carafe.overlay.toastHost` with the active `carafe_ui.theme` bridge installed.
 pub def themedToastHost(
     ctrl: ToastController,
     renderToast: Option ((ToastItem, () -> Void) -> View / {Build, Env})
@@ -714,7 +714,7 @@ pub def menuFirstInteractive(items: List MenuItem): Int = {
     }
 }
 
-/// Navigate a menu item list using the verified `carafe_components.a11y.rovingHandleKey` kernel.
+/// Navigate a menu item list using the verified `carafe_ui.a11y.rovingHandleKey` kernel.
 /// Automatically skips dividers, group labels, and disabled items with vertical wrapping.
 pub def menuNavigate(items: List MenuItem, cur: Int, key: String): Option Int =
     rovingHandleKey(

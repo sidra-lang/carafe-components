@@ -1,4 +1,4 @@
-// Carafe Components Layer 6 (`carafe_components.feedback`):
+// Carafe Components Layer 6 (`carafe_ui.feedback`):
 // Minimal flat feedback components quartet:
 //   - `Progress` (linear bar + circular ring, determinate & indeterminate)
 //   - `Spinner` (thin-ring loading indicator, sm / md / lg)
@@ -29,12 +29,12 @@ use carafe.view.{
 }
 use carafe.dsl.{Build, empty, emptyBox, col, row, text, when, buildList, emit}
 use carafe.motion.{transitionSpec, crossfadeReveal}
-use carafe_components.theme.{T, Theme, useTheme, tok}
-use carafe_components.icon.{
+use carafe_ui.theme.{T, Theme, useTheme, tok}
+use carafe_ui.icon.{
     IconSpec, iconSize, iconInfo, iconCheckCircle, iconAlertCircle, iconClose
 }
-use carafe_components.a11y.{ariaRole, ariaBusy}
-use carafe_components.ui.{
+use carafe_ui.a11y.{ariaRole, ariaBusy}
+use carafe_ui.ui.{
     IntoView, intoView, SizeTarget, ControlSize, SizeSm, SizeMd, SizeLg, sm, md, lg,
     button, iconButton, ghost, ariaLabelOf
 }

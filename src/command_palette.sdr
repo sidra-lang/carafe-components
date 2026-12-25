@@ -1,7 +1,7 @@
-// Carafe Components Layer 6 (`carafe_components.command_palette`):
+// Carafe Components Layer 6 (`carafe_ui.command_palette`):
 // `Cmd+K` global `CommandPalette` built on `carafe.overlay.modal` (top-aligned floating surface
 // with smooth scale/fade enter/exit motion, ESC & backdrop dismiss) and
-// `carafe_components.a11y.RovingController` for keyboard navigation skipping disabled commands.
+// `carafe_ui.a11y.RovingController` for keyboard navigation skipping disabled commands.
 //
 // Features:
 //   - Real-time case-insensitive search filtering (reusing `selectContainsFold`)
@@ -35,16 +35,16 @@ use carafe.view.{
     onClick, onHover, onKey, testId
 }
 use carafe.dsl.{Build, empty, emptyBox, col, row, text, when, switchView, buildList, emit}
-use carafe_components.theme.{T, tok}
-use carafe_components.icon.{IconSpec, iconSearch}
-use carafe_components.a11y.{
+use carafe_ui.theme.{T, tok}
+use carafe_ui.icon.{IconSpec, iconSearch}
+use carafe_ui.a11y.{
     RovingForward, RovingVertical, RovingWrap, RovingClamp,
     rovingFindEnabled, rovingHandleKey, rovingController, rovingSetEnabledFn, rovingSetCount,
     rovingSetActive, rovingActiveIndex, ariaRole, ariaSelected
 }
-use carafe_components.overlay.installCarafeThemeBridge
-use carafe_components.select.selectContainsFold
-use carafe_components.ui.{
+use carafe_ui.overlay.installCarafeThemeBridge
+use carafe_ui.select.selectContainsFold
+use carafe_ui.ui.{
     IntoView, intoView, textField, fieldInputTestId, fieldFocus, fieldSubmitOnEnter
 }
 

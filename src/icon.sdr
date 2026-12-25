@@ -1,5 +1,5 @@
 use carafe.tree.{NodeIcon}
-// Carafe Layer 4 (`carafe_components.icon`):
+// Carafe Layer 4 (`carafe_ui.icon`):
 // First-class cross-platform 1.5px optical-stroke vector icons rendered via `OP_ICON`.
 // All built-in paths live on a clean 24x24 optical grid and rasterize synchronously at
 // exact physical DPR into the shared GPU white-mask atlas (WebGL2 `Path2D` / Apple Metal
@@ -11,7 +11,7 @@ use carafe.signal.{Live, withOwner, bindLive, effect}
 use carafe.paint.{iconFlagStroke, iconFlagFill, iconFlagFillStroke}
 use carafe.flex.{TreeNode, markNodeLayoutDirty, markNodePaintDirty}
 use carafe.view.{View, allocNode, withNode, width, height}
-use carafe_components.theme.theme
+use carafe_ui.theme.theme
 use carafe.tree.{nodeCustomTextColor, nodeEnsureOwner, nodeHeight, nodeTextColor, nodeWidth, setNodeHeight, setNodeTextColor, setNodeWidth}
 
 /// Vector icon specification on a square `viewBox x viewBox` grid (default `24.0`).

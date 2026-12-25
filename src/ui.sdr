@@ -1,5 +1,5 @@
 use carafe.tree.{NodeIcon}
-// Carafe Layer 6 (`carafe_components.ui`):
+// Carafe Layer 6 (`carafe_ui.ui`):
 // Single modern pipeable UI Kit built natively on L1 DSL (`View / {Build, Env}`),
 // `T.*` Theme Token Lenses, and `carafe.motion.crossfadeReveal`.
 // Zero `*Options` structs, zero `*With` splits, zero gradients, zero shadows on flat content,
@@ -34,8 +34,8 @@ use carafe.view.{
 }
 use carafe.dsl.{Build, empty, emptyBox, spacer, col, row, stack, text, when, switchView}
 use carafe.motion.{transitionSpec, crossfadeReveal}
-use carafe_components.icon.{IconSpec, iconSize, iconSearch, iconClose}
-use carafe_components.a11y.{RovingHorizontal, RovingWrap, rovingHandleKey}
+use carafe_ui.icon.{IconSpec, iconSize, iconSearch, iconClose}
+use carafe_ui.a11y.{RovingHorizontal, RovingWrap, rovingHandleKey}
 
 def dslIcon(spec: IconSpec): View / Build = {
     let v = emptyBox() |> width(16.0) |> height(16.0);
@@ -64,7 +64,7 @@ def dslIconDyn(specFn: () -> IconSpec): View / Build = {
         })
     ))
 }
-use carafe_components.theme.{
+use carafe_ui.theme.{
     T, Theme, TabStyle, TabUnderline, TabPill, TabBoxed,
     RowStyle, RowHairline, RowNone, RowInset,
     FieldStyle, FieldPlain, FieldSubtle, FieldOutlined, FieldUnderline,
@@ -223,21 +223,21 @@ def btnHOf(th: Theme, sz: ControlSize): Float = match sz {
 }
 
 def btnFontOf(th: Theme, sz: ControlSize): Float = match sz {
-    SizeSm -> th.typography.fontSm,
-    SizeMd -> th.typography.fontMd,
-    SizeLg -> th.typography.fontMd + 0.5,
+    SizeSm -> 12.0,
+    SizeMd -> 12.5,
+    SizeLg -> 13.0,
 }
 
 def btnPadXOf(sz: ControlSize): Float = match sz {
-    SizeSm -> 10.0,
-    SizeMd -> 12.0,
-    SizeLg -> 16.0,
+    SizeSm -> 8.0,
+    SizeMd -> 11.0,
+    SizeLg -> 14.0,
 }
 
 def btnIconPxOf(sz: ControlSize): Float = match sz {
-    SizeSm -> 13.5,
-    SizeMd -> 15.0,
-    SizeLg -> 16.5,
+    SizeSm -> 13.0,
+    SizeMd -> 14.0,
+    SizeLg -> 14.5,
 }
 
 def btnRadiusOf(th: Theme, sz: ControlSize): Float = match sz {
@@ -255,28 +255,28 @@ def btnFgOf(th: Theme, v: BtnVariant): Color = match v {
 
 def btnBgOf(th: Theme, v: BtnVariant): Color = match v {
     BtnPrimary -> th.surfaces.primary,
-    BtnSubtle -> th.colors.surface,
+    BtnSubtle -> if (th.isDark) th.colors.surfaceHover else th.colors.surface,
     BtnGhost -> transparent(),
     BtnDanger -> th.surfaces.dangerSoft,
 }
 
 def btnHoverOf(th: Theme, v: BtnVariant): Color = match v {
     BtnPrimary -> th.surfaces.primaryHover,
-    BtnSubtle -> th.colors.surfaceAlt,
-    BtnGhost -> th.colors.surfaceAlt,
+    BtnSubtle -> if (th.isDark) th.colors.surfaceActive else th.colors.surfaceHover,
+    BtnGhost -> th.colors.surfaceHover,
     BtnDanger -> th.surfaces.dangerHover,
 }
 
 def btnActiveOf(th: Theme, v: BtnVariant): Color = match v {
     BtnPrimary -> th.surfaces.primaryActive,
-    BtnSubtle -> th.colors.surfaceHover,
-    BtnGhost -> th.colors.surfaceHover,
+    BtnSubtle -> th.colors.surfaceActive,
+    BtnGhost -> th.colors.surfaceActive,
     BtnDanger -> th.surfaces.dangerActive,
 }
 
 def btnBorderOf(th: Theme, v: BtnVariant): Color = match v {
-    BtnPrimary -> th.surfaces.primary,
-    BtnSubtle -> th.colors.border,
+    BtnPrimary -> if (th.isDark) th.surfaces.primaryHover else th.surfaces.primary,
+    BtnSubtle -> th.colors.borderStrong,
     BtnGhost -> transparent(),
     BtnDanger -> th.surfaces.dangerBorder,
 }
@@ -452,8 +452,8 @@ instance AriaTarget ButtonSpec {
 
 instance IntoView ButtonSpec {
     def intoView(sp: ButtonSpec): View / {Build, Env} = {
-        let fgTok = tok(th -> if (sp.disabledFn()) th.colors.inkSubtle else btnFgOf(th, sp.variant));
-        let bgTok = tok(th -> if (sp.disabledFn()) (match sp.variant { BtnGhost -> transparent(), _ -> th.colors.surfaceAlt }) else btnBgOf(th, sp.variant));
+        let fgTok = tok(th -> if (sp.disabledFn()) (if (th.isDark) withAlpha(th.colors.inkSubtle, 190) else withAlpha(th.colors.inkSubtle, 200)) else btnFgOf(th, sp.variant));
+        let bgTok = tok(th -> if (sp.disabledFn()) (match sp.variant { BtnGhost -> transparent(), _ -> if (th.isDark) th.colors.surfaceAlt else th.colors.surfaceHover }) else btnBgOf(th, sp.variant));
         let borderWTok = tok(th -> match sp.variant { BtnGhost -> 0.0, _ -> th.style.buttonBorderWidth });
         let borderTok = tok(th -> if (sp.disabledFn()) (match sp.variant { BtnGhost -> transparent(), _ -> th.surfaces.borderSubtle }) else btnBorderOf(th, sp.variant));
         let hTok = tok(th -> btnHOf(th, sp.ctrlSize));
@@ -1470,24 +1470,40 @@ pub def stepperFloat(sig: Signal Float, minV: Float, maxV: Float, step: Float): 
         |> gap(4.0)
         |> alignMid
 
-/// Flat bordered segmented control bound to `Signal a`.
+/// Jewel-like keyboard shortcut cap (`⌘`, `K`, `Esc`) with 1px hairline border and subtle bottom key depth.
+pub def kbd(label: String): View / {Build, Env} =
+    row([
+        text(label) |> maxLines(1) |> mono |> size(10.5) |> weight(500) |> ink(T.inkMuted),
+    ])
+        |> minWidth(18.0)
+        |> height(18.0)
+        |> padXY(5.0, 0.0)
+        |> alignMid
+        |> justifyMid
+        |> bg(tok(th -> if (th.isDark) th.colors.surfaceHover else th.colors.surface))
+        |> borderTRBL(1.0, 1.0, 2.0, 1.0, T.lineStrong)
+        |> radius(4.0)
+
+/// Flat monochrome Linear-style segmented control bound to `Signal a`.
 pub def (Eq a) => segmented(options: List (String, a), selected: Signal a): View / {Build, Env} = {
     let chips = carafe.dsl.buildList(() -> {
         for (lbl, val) in options {
-            let pillBg = animate(() -> if (get(selected) == val) (useTheme()).colors.accent else transparent(), easeOut(130.0));
-            let pillInk = animate(() -> if (get(selected) == val) (useTheme()).colors.accentInk else (useTheme()).colors.inkMuted, easeOut(130.0));
+            let isSel = () -> get(selected) == val;
             carafe.dsl.emit(
                 row([
                     text(lbl)
-                        |> size(13.0)
+                        |> maxLines(1)
+                        |> size(12.0)
                         |> weight(500)
-                        |> ink(pillInk),
+                        |> ink(tok(th -> if (isSel()) th.colors.ink else th.colors.inkMuted)),
                 ])
-                    |> padXY(12.0, 6.0)
+                    |> height(24.0)
+                    |> padXY(10.0, 0.0)
                     |> alignMid
                     |> justifyMid
-                    |> bg(pillBg)
-                    |> hoverBg(tok(th -> if (get(selected) == val) th.colors.accentHover else th.colors.surfaceHover))
+                    |> bg(tok(th -> if (isSel()) (if (th.isDark) th.colors.surfaceActive else th.colors.surface) else transparent()))
+                    |> hoverBg(tok(th -> if (isSel()) (if (th.isDark) th.colors.surfaceActive else th.colors.surface) else th.colors.surfaceHover))
+                    |> border(1.0, tok(th -> if (isSel()) th.colors.borderStrong else transparent()))
                     |> radius(4.0)
                     |> cursor(CursorPointer)
                     |> onClick(() -> selected := val)
@@ -1496,7 +1512,7 @@ pub def (Eq a) => segmented(options: List (String, a), selected: Signal a): View
     });
     row(chips)
         |> gap(2.0)
-        |> pad(3.0)
+        |> pad(2.0)
         |> alignMid
         |> bg(T.surfaceSubtle)
         |> border(1.0, T.line)

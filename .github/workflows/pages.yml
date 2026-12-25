@@ -39,7 +39,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.sidra
-          key: sidra-carafe-components-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sidra-rev.outputs.sha }}
+          key: sidra-carafe-ui-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sidra-rev.outputs.sha }}
 
       - name: Build Sidra toolchain (on cache miss)
         if: steps.cache-sidra.outputs.cache-hit != 'true'

@@ -1,7 +1,7 @@
-// Carafe Components Layer 6 (`carafe_components.tree_view`):
+// Carafe Components Layer 6 (`carafe_ui.tree_view`):
 // Collapsible hierarchical `TreeView` supporting arbitrary depth, indentation, selection,
 // disabled nodes, and full keyboard navigation (`ArrowDown`/`ArrowUp`/`ArrowRight`/`ArrowLeft`/
-// `Home`/`End`/`Enter`/`Space`) backed by `carafe_components.a11y.RovingController`,
+// `Home`/`End`/`Enter`/`Space`) backed by `carafe_ui.a11y.RovingController`,
 // `ariaExpanded`, and `ariaSelected`.
 //
 // Spec-First `verified def` kernels:
@@ -31,14 +31,14 @@ use carafe.view.{
     onClick, onKey, testId
 }
 use carafe.dsl.{Build, empty, emptyBox, col, row, text, when, switchView, buildList, emit}
-use carafe_components.theme.{T, tok}
-use carafe_components.icon.{IconSpec, iconChevronRight, iconChevronDown}
-use carafe_components.a11y.{
+use carafe_ui.theme.{T, tok}
+use carafe_ui.icon.{IconSpec, iconChevronRight, iconChevronDown}
+use carafe_ui.a11y.{
     RovingVertical, RovingClamp,
     rovingController, rovingSetEnabledFn, rovingSetCount, rovingSetActive, rovingActiveIndex,
     rovingHandleKey, ariaRole, ariaExpanded, ariaSelected, focusVisibleRing
 }
-use carafe_components.ui.{IntoView, intoView}
+use carafe_ui.ui.{IntoView, intoView}
 
 // ============================================================================
 // Core Tree Types & Spec-First Verified Kernels

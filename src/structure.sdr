@@ -1,4 +1,4 @@
-// Carafe Components Layer 6 (`carafe_components.structure`):
+// Carafe Components Layer 6 (`carafe_ui.structure`):
 // High-frequency minimalist flat structural components:
 //   - `Accordion` (`AccordionSingle` / `AccordionMultiple` with `crossfadeReveal` & `ariaExpanded`)
 //   - `Avatar` & `AvatarGroup` (`sm`/`md`/`lg`, initials/icon, verified `+N` overflow count kernel)
@@ -29,10 +29,10 @@ use carafe.view.{
     onClick, onKey, testId
 }
 use carafe.dsl.{Build, empty, emptyBox, col, row, text, when, switchView, buildList, emit}
-use carafe_components.theme.{T, tok}
-use carafe_components.icon.{IconSpec, iconChevronRight, iconChevronDown, iconChevronLeft, iconClose}
-use carafe_components.a11y.{ariaRole, ariaExpanded, ariaSelected, focusVisibleRing}
-use carafe_components.ui.{IntoView, intoView}
+use carafe_ui.theme.{T, tok}
+use carafe_ui.icon.{IconSpec, iconChevronRight, iconChevronDown, iconChevronLeft, iconClose}
+use carafe_ui.a11y.{ariaRole, ariaExpanded, ariaSelected, focusVisibleRing}
+use carafe_ui.ui.{IntoView, intoView}
 
 def stIconDsl(spec: IconSpec, sz: Float): View / Build = {
     let v = emptyBox() |> width(sz) |> height(sz);

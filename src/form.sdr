@@ -1,4 +1,4 @@
-// Carafe Layer 4 (`carafe_components.form`):
+// Carafe Layer 4 (`carafe_ui.form`):
 // Zero-macro, compile-time `std.generic` auto-derived UI (`Choice` -> Tabs / Segmented,
 // `Form` -> complete two-way-bound typed Forms from plain `data` types!).
 
@@ -24,10 +24,10 @@ use carafe.view.{
     size, weight, bold, mono, tabularNums, maxLines, ink, cursor, ariaLabel,
     onClick, onKey, testId
 }
-use carafe_components.theme.{T, FieldStyle, theme, tok}
-use carafe_components.icon.{iconEye, iconEyeOff}
-use carafe_components.a11y.{ariaRole, ariaInvalid, focusVisibleRing}
-use carafe_components.ui.{
+use carafe_ui.theme.{T, FieldStyle, theme, tok}
+use carafe_ui.icon.{iconEye, iconEyeOff}
+use carafe_ui.a11y.{ariaRole, ariaInvalid, focusVisibleRing}
+use carafe_ui.ui.{
     IntoView, intoView, DisableTarget, disabled, disabledVal,
     toggle, textField, fieldStyle, fieldFocus, fieldSubmitOnEnter, fieldOnSubmit, fieldInputTestId,
     iconButton, ghost, sm, ariaLabelOf, stepperInt, stepperFloat, segmented, mutedText

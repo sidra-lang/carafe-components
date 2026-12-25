@@ -35,7 +35,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.sidra
-          key: sidra-carafe-components-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sidra-rev.outputs.sha }}
+          key: sidra-carafe-ui-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sidra-rev.outputs.sha }}
 
       - name: Build Sidra toolchain (on cache miss)
         if: steps.cache-sidra.outputs.cache-hit != 'true'
@@ -57,8 +57,8 @@ jobs:
         run: |
           sidra check
           sidra verify --timeout 15000
-          sidra doc carafe_components >/dev/null
+          sidra doc carafe_ui >/dev/null
           sidra test
           mkdir -p build
-          sidra build --target wasm-gc -o build/carafe_components.wasm
-          test -s build/carafe_components.wasm
+          sidra build --target wasm-gc -o build/carafe_ui.wasm
+          test -s build/carafe_ui.wasm

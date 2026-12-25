@@ -1,4 +1,4 @@
-// Carafe Components Layer 6 (`carafe_components.data_table`):
+// Carafe Components Layer 6 (`carafe_ui.data_table`):
 // Virtualized `DataTable` built directly on `carafe.list.virtualList`.
 // Features:
 //   - Large-dataset virtual scrolling via `fixedVirtualListSpec`
@@ -34,11 +34,11 @@ use carafe.view.{
     onClick, onKey, testId
 }
 use carafe.dsl.{Build, empty, emptyBox, col, row, stack, text, when, switchView, buildList, emit}
-use carafe_components.theme.{T, tok}
-use carafe_components.icon.{IconSpec, iconChevronUp, iconChevronDown, iconChevronsUpDown, iconCheck}
-use carafe_components.a11y.{ariaRole, ariaSelected, ariaChecked, ariaBusy, focusVisibleRing}
-use carafe_components.feedback.{spinner, spinnerLabel}
-use carafe_components.ui.{IntoView, intoView, emptyState, emptySubtitle}
+use carafe_ui.theme.{T, tok}
+use carafe_ui.icon.{IconSpec, iconChevronUp, iconChevronDown, iconChevronsUpDown, iconCheck}
+use carafe_ui.a11y.{ariaRole, ariaSelected, ariaChecked, ariaBusy, focusVisibleRing}
+use carafe_ui.feedback.{spinner, spinnerLabel}
+use carafe_ui.ui.{IntoView, intoView, emptyState, emptySubtitle}
 
 // ============================================================================
 // Core Types

@@ -1,4 +1,4 @@
-name = "carafe_components"
+name = "carafe_ui"
 version = "0.1.0"
 src_dir = "src"
 tests = ["tests/spec.sdr"]
