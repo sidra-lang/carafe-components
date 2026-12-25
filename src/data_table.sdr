@@ -1,0 +1,717 @@
+// Carafe Components Layer 6 (`carafe_components.data_table`):
+// Virtualized `DataTable` built directly on `carafe.list.virtualList`.
+// Features:
+//   - Large-dataset virtual scrolling via `fixedVirtualListSpec`
+//   - Fixed header row aligned cleanly with body columns (left/center/right alignment)
+//   - Clickable sortable column headers rotating `SortNone -> SortAsc -> SortDesc -> SortNone`
+//   - Single-select & multi-select rows (with optional row checkboxes & select-all header box)
+//   - Loading & empty states preserving the fixed header
+//   - Spec-First `verified def` kernels for sort-state rotation, sort-index validity,
+//     column-index bounds, and column-width clamping plugged directly into hot paths.
+//
+// Zero host FFI; zero `carafe.flex`; zero L3 / CPS promotion; zero gradients; zero shadows on flat content.
+
+use std.option.{Option, Some, None}
+use std.control.{(|>)}
+use std.hash.Hash
+use std.math.isFinite
+use std.list.{listLen, listNth, listAppend}
+use std.vec.{Vec, vecNew, vecPush, vecGet, vecSet, vecLen, vecToList}
+use std.str.intToStr
+use carafe.geom.{CursorPointer, CursorNotAllowed, maxFloat, minFloat}
+use carafe.color.transparent
+use carafe.reactive.Env
+use carafe.signal.{Signal, signal, get, set, peek, setEq, (:=)}
+use carafe.list.{VirtualListSpec, fixedVirtualListSpec, virtualList}
+use carafe.tree.{TreeNode, NodeIcon, setNodeIcon, setNodeFocusable, markNodePaintDirty}
+use carafe.view.{
+    View, ScrollController, withNode,
+    fill, fillW, growW, width, height, minWidth, minHeight, maxHeight,
+    pad, padXY, padTRBL, gap, alignStart, alignMid, alignEnd, alignStretch,
+    justifyStart, justifyMid, justifyEnd, clip,
+    bg, hoverBg, activeBg, border, borderTRBL, radius, opacity,
+    size, weight, maxLines, tabularNums, ink, cursor, ariaLabel,
+    onClick, onKey, testId
+}
+use carafe.dsl.{Build, empty, emptyBox, col, row, stack, text, when, switchView, buildList, emit}
+use carafe_components.theme.{T, tok}
+use carafe_components.icon.{IconSpec, iconChevronUp, iconChevronDown, iconChevronsUpDown, iconCheck}
+use carafe_components.a11y.{ariaRole, ariaSelected, ariaChecked, ariaBusy, focusVisibleRing}
+use carafe_components.feedback.{spinner, spinnerLabel}
+use carafe_components.ui.{IntoView, intoView, emptyState, emptySubtitle}
+
+// ============================================================================
+// Core Types
+// ============================================================================
+
+/// Horizontal content alignment for a `DataTable` column.
+pub data TableAlign {
+    TableLeft,
+    TableCenter,
+    TableRight,
+} : Eq
+
+/// Active sort direction for a sortable column.
+pub data SortDir {
+    SortNone,
+    SortAsc,
+    SortDesc,
+} : Eq
+
+/// Current table sort descriptor (`colIdx == -1` iff `dir == SortNone`).
+pub data SortState {
+    colIdx: Int,
+    dir: SortDir,
+} : Eq
+
+/// Row selection mode for `DataTable`.
+pub data TableSelectMode {
+    SelectNone,
+    SelectSingle,
+    SelectMulti,
+} : Eq
+
+/// Single column specification for `DataTable`.
+pub data DataColumn a {
+    colTitle: String,
+    colWidth: Float,
+    colGrow: Float,
+    colMinWidth: Float,
+    colAlign: TableAlign,
+    colSortable: Bool,
+    colCompare: Option ((a, a) -> Int),
+    colRender: a -> View / {Build, Env},
+    colTid: String,
+}
+
+// ============================================================================
+// Spec-First Verified Kernels (Plugged Directly into Header/Sort/Layout Paths)
+// ============================================================================
+
+/// Unsorted default `SortState`.
+pub def sortStateNone(): SortState = SortState { colIdx: -1, dir: SortNone }
+
+/// Clamp a column index into `[0, colCount - 1]`, or `-1` when `colCount == 0`.
+pub verified def tableClampColIdx(idx: Int, colCount: Int): Int
+    requires colCount >= 0
+    ensures r -> (colCount == 0 ==> r == -1)
+        && (colCount > 0 ==> r >= 0 && r < colCount)
+        && (colCount > 0 && idx >= 0 && idx < colCount ==> r == idx)
+        && (colCount > 0 && idx < 0 ==> r == 0)
+        && (colCount > 0 && idx >= colCount ==> r == colCount - 1)
+= if (colCount <= 0) -1
+  else if (idx < 0) 0
+  else if (idx >= colCount) colCount - 1
+  else idx
+
+/// Check the structural sort-state invariant:
+/// `SortNone` carries `colIdx == -1`; `SortAsc`/`SortDesc` carry `0 <= colIdx < colCount`.
+pub verified def tableSortIndexValid(s: SortState, colCount: Int): Bool
+    requires colCount >= 0
+    ensures ok -> (ok <==> ((s.dir == SortNone && s.colIdx == -1)
+        || (s.dir != SortNone && s.colIdx >= 0 && s.colIdx < colCount)))
+= match s.dir {
+    SortNone -> s.colIdx == -1,
+    SortAsc -> s.colIdx >= 0 && s.colIdx < colCount,
+    SortDesc -> s.colIdx >= 0 && s.colIdx < colCount,
+}
+
+/// Pure sort-state rotation machine invoked on sortable header clicks:
+///   - Clicking a new column (or when unsorted / out-of-range) -> `(clickedCol, SortAsc)`
+///   - Clicking active `SortAsc` column -> `(clickedCol, SortDesc)`
+///   - Clicking active `SortDesc` column -> `(-1, SortNone)`
+pub verified def tableNextSortState(cur: SortState, clickedCol: Int, colCount: Int): SortState
+    requires colCount >= 1 && clickedCol >= 0 && clickedCol < colCount
+    ensures next -> tableSortIndexValid(next, colCount)
+        && (cur.colIdx == clickedCol && cur.dir == SortAsc ==> next.colIdx == clickedCol && next.dir == SortDesc)
+        && (cur.colIdx == clickedCol && cur.dir == SortDesc ==> next.colIdx == -1 && next.dir == SortNone)
+        && (cur.colIdx != clickedCol || cur.dir == SortNone ==> next.colIdx == clickedCol && next.dir == SortAsc)
+= if (cur.colIdx == clickedCol) {
+    match cur.dir {
+        SortNone -> SortState { colIdx: clickedCol, dir: SortAsc },
+        SortAsc -> SortState { colIdx: clickedCol, dir: SortDesc },
+        SortDesc -> SortState { colIdx: -1, dir: SortNone },
+    }
+  } else {
+    SortState { colIdx: clickedCol, dir: SortAsc }
+  }
+
+/// Clamp a column width to at least `safeMin` (total over IEEE-754 non-finite inputs).
+pub verified def tableClampColWidth(w: Float, minW: Float): Float
+    ensures r -> isFinite(r) && r >= 0.0
+        && (isFinite(minW) && minW >= 0.0 ==> r >= minW)
+        && (isFinite(w) && isFinite(minW) && minW >= 0.0 && w >= minW ==> r == w)
+= {
+    let safeMin = if (isFinite(minW) && minW > 0.0) minW else 0.0;
+    if (!isFinite(w) || w <= safeMin) safeMin else w
+}
+
+/// Apply `SortDir` to a raw comparator result (`SortNone` yields `0`, `SortDesc` negates).
+pub verified def tableEffectiveCmp(rawCmp: Int, dir: SortDir): Int
+    ensures r -> (dir == SortNone ==> r == 0)
+        && (dir == SortAsc ==> r == rawCmp)
+        && (dir == SortDesc ==> (rawCmp > 0 ==> r < 0) && (rawCmp < 0 ==> r > 0) && (rawCmp == 0 ==> r == 0))
+= match dir {
+    SortNone -> 0,
+    SortAsc -> rawCmp,
+    SortDesc -> if (rawCmp > 0) -1 else if (rawCmp < 0) 1 else 0,
+}
+
+// ============================================================================
+// Column Builders & Stable Iterative Merge Sort
+// ============================================================================
+
+/// Construct a fixed-width or growable `DataColumn`.
+pub def dataColumn(
+    title: String,
+    widthPx: Float,
+    render: a -> View / {Build, Env}
+): DataColumn a = DataColumn {
+    colTitle: title,
+    colWidth: widthPx,
+    colGrow: 0.0,
+    colMinWidth: 48.0,
+    colAlign: TableLeft,
+    colSortable: false,
+    colCompare: None,
+    colRender: render,
+    colTid: "",
+}
+
+/// Construct a flexible growable `DataColumn` (fills remaining row width).
+pub def dataColumnGrow(
+    title: String,
+    growWeight: Float,
+    render: a -> View / {Build, Env}
+): DataColumn a = DataColumn {
+    colTitle: title,
+    colWidth: 0.0,
+    colGrow: maxFloat(0.1, growWeight),
+    colMinWidth: 80.0,
+    colAlign: TableLeft,
+    colSortable: false,
+    colCompare: None,
+    colRender: render,
+    colTid: "",
+}
+
+pub def colAlign(a: TableAlign): DataColumn x -> DataColumn x = c -> DataColumn { ..c, colAlign: a }
+pub def colAlignCenter(c: DataColumn x): DataColumn x = DataColumn { ..c, colAlign: TableCenter }
+pub def colAlignRight(c: DataColumn x): DataColumn x = DataColumn { ..c, colAlign: TableRight }
+pub def colMinWidth(w: Float): DataColumn x -> DataColumn x = c -> DataColumn { ..c, colMinWidth: maxFloat(24.0, w) }
+pub def colWidth(w: Float): DataColumn x -> DataColumn x = c -> DataColumn { ..c, colWidth: maxFloat(0.0, w) }
+pub def colGrow(g: Float): DataColumn x -> DataColumn x = c -> DataColumn { ..c, colGrow: maxFloat(0.0, g) }
+pub def colSortable(cmp: (x, x) -> Int): DataColumn x -> DataColumn x = c -> DataColumn {
+    ..c,
+    colSortable: true,
+    colCompare: Some(cmp),
+}
+pub def colTestId(tid: String): DataColumn x -> DataColumn x = c -> DataColumn { ..c, colTid: tid }
+
+/// Stable O(N log N) iterative bottom-up merge sort honoring `SortState` and column bounds.
+pub def sortTableRows(rows: List a, cols: List (DataColumn a), st: SortState): List a = {
+    let colCount = listLen(cols);
+    if (colCount <= 0 || !(tableSortIndexValid(st, colCount))) rows
+    else match st.dir {
+        SortNone -> rows,
+        dir -> match listNth(cols, st.colIdx) {
+            Some(c) -> match c.colCompare {
+                None -> rows,
+                Some(cmp) -> {
+                    let src: Vec a = vecNew();
+                    for r in rows { vecPush(src, r) };
+                    let n = vecLen(src);
+                    if (n <= 1) rows
+                    else {
+                        let tmp: Vec a = vecNew();
+                        for r in rows { vecPush(tmp, r) };
+                        let widthRun = cell 1;
+                        while (@widthRun < n) {
+                            let step = @widthRun;
+                            let lo = cell 0;
+                            while (@lo < n) {
+                                let mid = if (@lo + step < n) @lo + step else n;
+                                let hi = if (@lo + step * 2 < n) @lo + step * 2 else n;
+                                let i = cell @lo;
+                                let j = cell mid;
+                                let k = cell @lo;
+                                while (@k < hi) {
+                                    let takeLeft = if (@i >= mid) false
+                                        else if (@j >= hi) true
+                                        else match (vecGet(src, @i), vecGet(src, @j)) {
+                                            (Some(lv), Some(rv)) -> tableEffectiveCmp(cmp(lv, rv), dir) <= 0,
+                                            _ -> true,
+                                        };
+                                    if (takeLeft) {
+                                        match vecGet(src, @i) { Some(v) -> vecSet(tmp, @k, v), None -> () };
+                                        i <- @i + 1
+                                    } else {
+                                        match vecGet(src, @j) { Some(v) -> vecSet(tmp, @k, v), None -> () };
+                                        j <- @j + 1
+                                    };
+                                    k <- @k + 1
+                                };
+                                lo <- hi
+                            };
+                            let ci = cell 0;
+                            while (@ci < n) {
+                                match vecGet(tmp, @ci) { Some(v) -> vecSet(src, @ci, v), None -> () };
+                                ci <- @ci + 1
+                            };
+                            widthRun <- step * 2
+                        };
+                        vecToList(src)
+                    }
+                },
+            },
+            None -> rows,
+        },
+    }
+}
+
+// ============================================================================
+// Internal Helpers
+// ============================================================================
+
+def dtIconDsl(spec: IconSpec, sz: Float): View / Build = {
+    let v = emptyBox() |> width(sz) |> height(sz);
+    withNode(v, (n: TreeNode) -> {
+        setNodeIcon(n, NodeIcon {
+            ..carafe.tree.nodeIcon(n),
+            hasIcon: true,
+            path: spec.path,
+            viewBox: spec.viewBox,
+            strokeWidth: spec.strokeWidth,
+            flags: spec.flags,
+        });
+        markNodePaintDirty(v.tree, v.id)
+    })
+}
+
+def dtApplyColBox(c: DataColumn a): View -> View = (v: View) -> {
+    let minW = tableClampColWidth(c.colMinWidth, 24.0);
+    if (c.colGrow > 0.0) {
+        v |> growW(c.colGrow) |> minWidth(minW)
+    } else {
+        let w = tableClampColWidth(c.colWidth, minW);
+        v |> width(w) |> minWidth(minW)
+    }
+}
+
+def dtApplyJustify(a: TableAlign): View -> View = (v: View) -> match a {
+    TableLeft -> v |> justifyStart,
+    TableCenter -> v |> justifyMid,
+    TableRight -> v |> justifyEnd,
+}
+
+def (Eq k) => dtListContains(xs: List k, target: k): Bool = {
+    let found = cell false;
+    for x in xs {
+        if (x == target) { found <- true }
+    };
+    @found
+}
+
+def (Eq k) => dtListRemove(xs: List k, target: k): List k = {
+    let out: Vec k = vecNew();
+    for x in xs {
+        if (!(x == target)) { vecPush(out, x) }
+    };
+    vecToList(out)
+}
+
+def (Eq k) => dtListToggle(xs: List k, target: k): List k =
+    if (dtListContains(xs, target)) dtListRemove(xs, target)
+    else listAppend(xs, [target])
+
+// ============================================================================
+// DataTable Pipeable Builder & Rendering
+// ============================================================================
+
+/// Pipeable builder spec for virtualized `dataTable`.
+pub data DataTableSpec a k {
+    rowsFn: () -> List a,
+    keyFn: a -> k,
+    columns: List (DataColumn a),
+    sortSig: Signal SortState,
+    externalSort: Option (Signal SortState),
+    selectMode: TableSelectMode,
+    singleSelSig: Option (Signal (Option k)),
+    multiSelSig: Option (Signal (List k)),
+    showCheckboxes: Bool,
+    rowH: Float,
+    headerH: Float,
+    bodyH: Float,
+    striped: Bool,
+    loadingFn: () -> Bool,
+    emptyTitle: String,
+    emptySub: String,
+    emptyViewOpt: Option (() -> View / {Build, Env}),
+    scrollCtrl: Option ScrollController,
+    onRowClickOpt: Option (a -> Void),
+    tid: String,
+}
+
+/// Construct a virtualized `dataTable` bound to `Signal (List a)`.
+pub def (Eq a, Eq k, Hash k) => dataTable(
+    rows: Signal (List a),
+    key: a -> k,
+    columns: List (DataColumn a)
+): DataTableSpec a k =
+    dataTableOn(() -> get(rows), key, columns)
+
+/// Construct a controlled virtualized `dataTable` from a reactive row getter.
+pub def (Eq a, Eq k, Hash k) => dataTableOn(
+    rowsFn: () -> List a,
+    key: a -> k,
+    columns: List (DataColumn a)
+): DataTableSpec a k = DataTableSpec {
+    rowsFn: rowsFn,
+    keyFn: key,
+    columns: columns,
+    sortSig: signal(sortStateNone()),
+    externalSort: None,
+    selectMode: SelectNone,
+    singleSelSig: None,
+    multiSelSig: None,
+    showCheckboxes: false,
+    rowH: 38.0,
+    headerH: 36.0,
+    bodyH: 320.0,
+    striped: false,
+    loadingFn: () -> false,
+    emptyTitle: "No rows",
+    emptySub: "",
+    emptyViewOpt: None,
+    scrollCtrl: None,
+    onRowClickOpt: None,
+    tid: "ui-datatable",
+}
+
+pub def tableSortState(sig: Signal SortState): DataTableSpec a k -> DataTableSpec a k =
+    sp -> DataTableSpec { ..sp, sortSig: sig, externalSort: Some(sig) }
+
+pub def tableSingleSelect(sig: Signal (Option k)): DataTableSpec a k -> DataTableSpec a k =
+    sp -> DataTableSpec { ..sp, selectMode: SelectSingle, singleSelSig: Some(sig), multiSelSig: None }
+
+pub def tableMultiSelect(sig: Signal (List k)): DataTableSpec a k -> DataTableSpec a k =
+    sp -> DataTableSpec { ..sp, selectMode: SelectMulti, multiSelSig: Some(sig), singleSelSig: None, showCheckboxes: true }
+
+pub def tableShowCheckboxes(flag: Bool): DataTableSpec a k -> DataTableSpec a k =
+    sp -> DataTableSpec { ..sp, showCheckboxes: flag }
+
+pub def tableRowHeight(h: Float): DataTableSpec a k -> DataTableSpec a k =
+    sp -> DataTableSpec { ..sp, rowH: maxFloat(24.0, h) }
+
+pub def tableHeaderHeight(h: Float): DataTableSpec a k -> DataTableSpec a k =
+    sp -> DataTableSpec { ..sp, headerH: maxFloat(24.0, h) }
+
+pub def tableHeight(h: Float): DataTableSpec a k -> DataTableSpec a k =
+    sp -> DataTableSpec { ..sp, bodyH: maxFloat(60.0, h) }
+
+pub def tableStriped(sp: DataTableSpec a k): DataTableSpec a k =
+    DataTableSpec { ..sp, striped: true }
+
+pub def tableLoading(flag: () -> Bool): DataTableSpec a k -> DataTableSpec a k =
+    sp -> DataTableSpec { ..sp, loadingFn: flag }
+
+pub def tableEmpty(title: String, sub: String): DataTableSpec a k -> DataTableSpec a k =
+    sp -> DataTableSpec { ..sp, emptyTitle: title, emptySub: sub }
+
+pub def tableEmptyView(render: () -> View / {Build, Env}): DataTableSpec a k -> DataTableSpec a k =
+    sp -> DataTableSpec { ..sp, emptyViewOpt: Some(render) }
+
+pub def tableScrollController(sc: ScrollController): DataTableSpec a k -> DataTableSpec a k =
+    sp -> DataTableSpec { ..sp, scrollCtrl: Some(sc) }
+
+pub def tableOnRowClick(cb: a -> Void): DataTableSpec a k -> DataTableSpec a k =
+    sp -> DataTableSpec { ..sp, onRowClickOpt: Some(cb) }
+
+pub def tableTestId(tid: String): DataTableSpec a k -> DataTableSpec a k =
+    sp -> DataTableSpec { ..sp, tid: tid }
+
+def renderCheckboxCell(checkedFn: () -> Bool, onToggle: () -> Void, ariaLbl: String, tid: String): View / {Build, Env} = {
+    let box = row([
+        when(checkedFn, () -> dtIconDsl(iconCheck(), 11.0) |> ink(T.accentInk)),
+    ])
+        |> width(16.0)
+        |> height(16.0)
+        |> alignMid
+        |> justifyMid
+        |> bg(tok(th -> if (checkedFn()) th.colors.accent else th.colors.surface))
+        |> border(1.0, tok(th -> if (checkedFn()) th.colors.accent else th.colors.borderStrong))
+        |> radius(3.5)
+        |> cursor(CursorPointer)
+        |> ariaLabel(ariaLbl)
+        |> ariaRole("checkbox")
+        |> ariaChecked(checkedFn)
+        |> onClick(onToggle);
+    let box1 = if (strLen(tid) > 0) box |> testId(tid) else box;
+    row([box1]) |> width(38.0) |> alignMid |> justifyMid
+}
+
+instance (Eq a, Eq k, Hash k) => IntoView (DataTableSpec a k) {
+    def intoView(sp: DataTableSpec a k): View / {Build, Env} = {
+        let colCount = listLen(sp.columns);
+        let sortSig = match sp.externalSort { Some(s) -> s, None -> sp.sortSig };
+        let sortedRowsFn = () -> sortTableRows((sp.rowsFn)(), sp.columns, get(sortSig));
+        let isRowSelected = (rk: k) -> match sp.selectMode {
+            SelectNone -> false,
+            SelectSingle -> match sp.singleSelSig {
+                Some(sig) -> match get(sig) { Some(sk) -> sk == rk, None -> false },
+                None -> false,
+            },
+            SelectMulti -> match sp.multiSelSig {
+                Some(sig) -> dtListContains(get(sig), rk),
+                None -> false,
+            },
+        };
+        let toggleRowSelect = (rk: k) -> match sp.selectMode {
+            SelectNone -> (),
+            SelectSingle -> match sp.singleSelSig {
+                Some(sig) -> {
+                    let cur = peek(sig);
+                    let next = match cur {
+                        Some(sk) if (sk == rk) -> None,
+                        _ -> Some(rk),
+                    };
+                    set(sig, next)
+                },
+                None -> (),
+            },
+            SelectMulti -> match sp.multiSelSig {
+                Some(sig) -> {
+                    let next = dtListToggle(peek(sig), rk);
+                    set(sig, next)
+                },
+                None -> (),
+            },
+        };
+        let allSelectedFn = () -> match sp.multiSelSig {
+            Some(sig) -> {
+                let rowsNow = (sp.rowsFn)();
+                let n = listLen(rowsNow);
+                if (n == 0) false
+                else {
+                    let selNow = get(sig);
+                    let allOk = cell true;
+                    for r in rowsNow {
+                        if (!(dtListContains(selNow, (sp.keyFn)(r)))) { allOk <- false }
+                    };
+                    @allOk
+                }
+            },
+            None -> false,
+        };
+        let toggleAll = () -> match sp.multiSelSig {
+            Some(sig) -> {
+                if (allSelectedFn()) {
+                    set(sig, Nil)
+                } else {
+                    let out: Vec k = vecNew();
+                    for r in (sp.rowsFn)() { vecPush(out, (sp.keyFn)(r)) };
+                    set(sig, vecToList(out))
+                }
+            },
+            None -> (),
+        };
+
+        // Fixed header row
+        let headerCells = buildList(() -> {
+            if (sp.selectMode == SelectMulti && sp.showCheckboxes) {
+                emit(renderCheckboxCell(allSelectedFn, toggleAll, "Select all rows", sp.tid + "-select-all"))
+            } else if (sp.selectMode == SelectSingle && sp.showCheckboxes) {
+                emit(emptyBox() |> width(38.0))
+            };
+            let ci = cell 0;
+            for c in sp.columns {
+                let colIndex = @ci;
+                let canSort = c.colSortable && match c.colCompare { Some(_) -> true, None -> false };
+                let sortArrow = if (canSort) {
+                    let isAsc = () -> {
+                        let st = get(sortSig);
+                        st.colIdx == colIndex && st.dir == SortAsc
+                    };
+                    let isDesc = () -> {
+                        let st = get(sortSig);
+                        st.colIdx == colIndex && st.dir == SortDesc
+                    };
+                    row([
+                        when(isAsc, () -> dtIconDsl(iconChevronUp(), 12.0) |> ink(T.ink)),
+                        when(isDesc, () -> dtIconDsl(iconChevronDown(), 12.0) |> ink(T.ink)),
+                        when(() -> !(isAsc()) && !(isDesc()), () -> dtIconDsl(iconChevronsUpDown(), 12.0) |> ink(T.inkSubtle)),
+                    ]) |> alignMid
+                } else empty();
+                let hCell0 = row([
+                    text(c.colTitle)
+                        |> maxLines(1)
+                        |> size(T.fontXs)
+                        |> weight(600)
+                        |> ink(tok(th ->
+                            if (canSort && (get(sortSig)).colIdx == colIndex && (get(sortSig)).dir != SortNone) th.colors.ink
+                            else th.colors.inkMuted
+                        )),
+                    sortArrow,
+                ])
+                    |> padXY(10.0, 0.0)
+                    |> height(sp.headerH)
+                    |> gap(4.0)
+                    |> alignMid
+                    |> dtApplyJustify(c.colAlign)
+                    |> dtApplyColBox(c)
+                    |> clip
+                    |> ariaRole("columnheader");
+                let hCell1 = if (canSort && colCount > 0) {
+                    hCell0
+                        |> cursor(CursorPointer)
+                        |> hoverBg(T.surfaceHover)
+                        |> focusVisibleRing
+                        |> onClick(() -> {
+                            let next = tableNextSortState(peek(sortSig), colIndex, colCount);
+                            let _ = setEq(sortSig, next);
+                            ()
+                        })
+                        |> onKey((key, _sh, _cm) -> {
+                            if (key == "Enter" || key == " ") {
+                                let next = tableNextSortState(peek(sortSig), colIndex, colCount);
+                                let _ = setEq(sortSig, next);
+                                true
+                            } else false
+                        })
+                } else hCell0;
+                let hCell2 = if (strLen(c.colTid) > 0) hCell1 |> testId(c.colTid)
+                    else hCell1 |> testId(sp.tid + "-col-" + intToStr(colIndex));
+                emit(if (canSort) withNode(hCell2, (n: TreeNode) -> setNodeFocusable(n, true)) else hCell2);
+                ci <- colIndex + 1
+            }
+        });
+        let headerRow = row(headerCells)
+            |> fillW
+            |> height(sp.headerH)
+            |> alignMid
+            |> bg(T.surfaceSubtle)
+            |> borderTRBL(0.0, 0.0, 1.0, 0.0, T.line)
+            |> ariaRole("row")
+            |> testId(sp.tid + "-header");
+
+        // Virtualized scrolling body
+        let baseSpec = fixedVirtualListSpec(sp.rowH);
+        let vlSpec = VirtualListSpec {
+            ..baseSpec,
+            shortPassThroughMax: 0,
+            controller: sp.scrollCtrl,
+        };
+        let renderRow = (rowSig: Signal a) -> {
+            let rkFn = () -> (sp.keyFn)(get(rowSig));
+            let selFn = () -> isRowSelected(rkFn());
+            let cells = buildList(() -> {
+                if (sp.selectMode == SelectMulti && sp.showCheckboxes) {
+                    emit(renderCheckboxCell(selFn, () -> toggleRowSelect((sp.keyFn)(peek(rowSig))), "Select row", ""))
+                } else if (sp.selectMode == SelectSingle && sp.showCheckboxes) {
+                    emit(row([
+                        emptyBox()
+                            |> width(10.0)
+                            |> height(10.0)
+                            |> radius(5.0)
+                            |> bg(tok(th -> if (selFn()) th.colors.accent else transparent()))
+                            |> border(1.0, tok(th -> if (selFn()) th.colors.accent else th.colors.borderStrong)),
+                    ]) |> width(38.0) |> alignMid |> justifyMid)
+                };
+                for c in sp.columns {
+                    let cellView = switchView(rowSig, item -> (c.colRender)(item));
+                    let cellBox = row([cellView])
+                        |> padXY(10.0, 0.0)
+                        |> height(sp.rowH)
+                        |> alignMid
+                        |> dtApplyJustify(c.colAlign)
+                        |> dtApplyColBox(c)
+                        |> clip
+                        |> ariaRole("cell");
+                    emit(cellBox)
+                }
+            });
+            let clickable = sp.selectMode != SelectNone || match sp.onRowClickOpt { Some(_) -> true, None -> false };
+            let rView = row(cells)
+                |> fillW
+                |> height(sp.rowH)
+                |> alignMid
+                |> bg(tok(th ->
+                    if (selFn()) th.surfaces.surfaceSelected
+                    else th.colors.surface
+                ))
+                |> hoverBg(tok(th ->
+                    if (selFn()) th.surfaces.surfaceSelected
+                    else if (clickable) th.colors.surfaceHover
+                    else th.colors.surface
+                ))
+                |> borderTRBL(0.0, 0.0, 1.0, 0.0, T.lineSubtle)
+                |> ariaRole("row")
+                |> ariaSelected(selFn);
+            if (clickable) {
+                rView
+                    |> cursor(CursorPointer)
+                    |> onClick(() -> {
+                        let item = peek(rowSig);
+                        if (sp.selectMode != SelectNone) {
+                            toggleRowSelect((sp.keyFn)(item))
+                        };
+                        match sp.onRowClickOpt {
+                            Some(cb) -> cb(item),
+                            None -> (),
+                        }
+                    })
+            } else rView
+        };
+
+        let bodyStateSig = () -> {
+            if ((sp.loadingFn)()) 0
+            else if (listLen((sp.rowsFn)()) == 0) 1
+            else 2
+        };
+        let body = switchView(bodyStateSig, mode -> {
+            if (mode == 0) {
+                row([
+                    intoView(spinner() |> spinnerLabel("Loading table")),
+                    text("Loading…") |> size(T.fontSm) |> ink(T.inkMuted),
+                ])
+                    |> fillW
+                    |> height(sp.bodyH)
+                    |> gap(8.0)
+                    |> alignMid
+                    |> justifyMid
+                    |> ariaBusy(() -> true)
+                    |> testId(sp.tid + "-loading")
+            } else if (mode == 1) {
+                let ev = match sp.emptyViewOpt {
+                    Some(fn) -> fn(),
+                    None -> {
+                        let es0 = emptyState(sp.emptyTitle);
+                        let es1 = if (strLen(sp.emptySub) > 0) es0 |> emptySubtitle(sp.emptySub) else es0;
+                        intoView(es1)
+                    },
+                };
+                row([ev])
+                    |> fillW
+                    |> height(sp.bodyH)
+                    |> alignMid
+                    |> justifyMid
+                    |> testId(sp.tid + "-empty")
+            } else {
+                virtualList(sortedRowsFn, sp.keyFn, vlSpec, renderRow)
+                    |> fillW
+                    |> height(sp.bodyH)
+                    |> testId(sp.tid + "-body")
+            }
+        }) |> fillW;
+
+        col([headerRow, body])
+            |> fillW
+            |> alignStretch
+            |> bg(T.surface)
+            |> border(1.0, T.line)
+            |> radius(T.radiusMd)
+            |> clip
+            |> ariaRole("table")
+            |> testId(sp.tid)
+    }
+}

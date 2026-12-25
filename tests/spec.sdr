@@ -146,6 +146,39 @@ use carafe_components.a11y.{
     tabStop, focusVisibleRing, focusVisibleWithin, ariaStateOf,
     ariaFormatLabel, emptyAriaState, ariaRole, ariaExpanded, ariaSelected, ariaChecked, ariaInvalid, ariaBusy
 }
+use carafe_components.data_table.{
+    TableLeft, TableCenter, TableRight, SortNone, SortAsc, SortDesc, SortState, sortStateNone,
+    dataColumn, dataColumnGrow, colAlignCenter, colAlignRight, colSortable, colTestId,
+    tableClampColIdx, tableSortIndexValid, tableNextSortState, tableClampColWidth, tableEffectiveCmp, sortTableRows,
+    dataTable, tableSortState, tableSingleSelect, tableMultiSelect, tableRowHeight, tableHeaderHeight, tableHeight,
+    tableLoading, tableEmpty, tableOnRowClick, tableTestId
+}
+use carafe_components.tree_view.{
+    treeLeaf, treeBranch, treeNodeIcon, treeNodeDisabled, treeNodeTestId,
+    treeClampDepth, treeIndentPxInt, treeSafeIndex, treeParentTargetIdx, flattenTree,
+    treeView, treeSelected, treeOnSelect, treeIndent, treeMaxDepth, treeRowHeight, treeTestId
+}
+use carafe_components.command_palette.{
+    PaletteHeader, PaletteCommand,
+    commandItem, cmdGroup, cmdSubtitle, cmdKeywords, cmdShortcut, cmdIcon, cmdDisabled, cmdTestId,
+    paletteClampActiveIdx, filterCommandItems, buildPaletteEntries,
+    commandPalette, palettePlaceholder, paletteEmptyText, palettePanelTestId, paletteSearchTestId
+}
+use carafe_components.structure.{
+    AccordionSingle, AccordionMultiple,
+    accordionItem, accSubtitle, accDisabled, accTestId, accordionNextExpanded,
+    accordion, accordionSingle, accordionMultiple, accordionTestId,
+    AvatarSm, AvatarMd, AvatarLg,
+    avatarOverflowCount, avatarVisibleCount, avatarExtractInitials,
+    avatar, avatarInitials, avatarIcon, avatarSm, avatarMd, avatarLg, avatarTestId,
+    avatarGroup, avatarGroupMax, avatarGroupSize, avatarGroupTestId,
+    tag, chip, tagAccent, tagSuccess, tagWarning, tagDanger, tagClosable, tagSelected, tagOnClick, tagTestId,
+    breadcrumbItem, breadcrumbCurrent, breadcrumbShouldCollapse, breadcrumbTailStart,
+    breadcrumb, breadcrumbSeparator, breadcrumbMaxVisible, breadcrumbTestId,
+    PageNum, PageEllipsis,
+    pageTotalFromItems, pageClamp, pageWindowStart, pageWindowEnd, pageRangeValid, paginationBuildItems,
+    pagination, paginationSiblings, paginationTestId
+}
 use carafe_components.feedback.{
     progressClampRatio, progressPercentInt, progressRatioToPercent, progressIndeterminateSpanInt,
     ProgressAccent, ProgressSuccess, ProgressWarning, ProgressDanger,
@@ -1879,6 +1912,406 @@ def testWave2FormFieldPasswordOtp(): Void = {
     printLn("[PASS] carafe_components.form Wave 2 (FormField, PasswordField mask/toggle, OTPInput verified focus/paste/backspace)")
 }
 
+data TableSampleRow {
+    tId: Int,
+    tName: String,
+    tScore: Int,
+} : Eq
+
+def makeSampleRows(n: Int): List TableSampleRow = {
+    let rev: Cell (List TableSampleRow) = cell Nil;
+    let i = cell (n - 1);
+    while (@i >= 0) {
+        let id = @i;
+        let sc = (id * 37) % 100;
+        rev <- Cons(TableSampleRow { tId: id, tName: "Item " + intToStr(id), tScore: sc }, @rev);
+        i <- @i - 1
+    };
+    @rev
+}
+
+def testWave3DataTable(): Void = {
+    // Verified kernels
+    assert(tableClampColIdx(0, 0) == -1);
+    assert(tableClampColIdx(-3, 4) == 0);
+    assert(tableClampColIdx(9, 4) == 3);
+    assert(tableSortIndexValid(sortStateNone(), 3));
+    assert(!tableSortIndexValid(SortState { colIdx: 0, dir: SortNone }, 3));
+    assert(tableSortIndexValid(SortState { colIdx: 2, dir: SortAsc }, 3));
+    assert(!tableSortIndexValid(SortState { colIdx: 3, dir: SortAsc }, 3));
+
+    let s0 = sortStateNone();
+    let s1 = tableNextSortState(s0, 1, 3);
+    assert(s1 == SortState { colIdx: 1, dir: SortAsc });
+    let s2 = tableNextSortState(s1, 1, 3);
+    assert(s2 == SortState { colIdx: 1, dir: SortDesc });
+    let s3 = tableNextSortState(s2, 1, 3);
+    assert(s3 == sortStateNone());
+    let s4 = tableNextSortState(s1, 2, 3);
+    assert(s4 == SortState { colIdx: 2, dir: SortAsc });
+
+    assert(tableClampColWidth(120.0, 48.0) == 120.0);
+    assert(tableClampColWidth(20.0, 48.0) == 48.0);
+    assert(tableEffectiveCmp(5, SortNone) == 0);
+    assert(tableEffectiveCmp(5, SortAsc) == 5);
+    assert(tableEffectiveCmp(5, SortDesc) < 0);
+    assert(tableEffectiveCmp(-3, SortDesc) > 0);
+
+    // Pure sort check
+    let small = [
+        TableSampleRow { tId: 1, tName: "B", tScore: 30 },
+        TableSampleRow { tId: 2, tName: "A", tScore: 10 },
+        TableSampleRow { tId: 3, tName: "C", tScore: 20 },
+    ];
+    let cols = [
+        dataColumn("ID", 60.0, r -> carafe.dsl.text(intToStr(r.tId)) |> size(12.0)) |> colAlignCenter,
+        dataColumnGrow("Name", 1.0, r -> carafe.dsl.text(r.tName) |> size(12.0))
+            |> colSortable((a, b) -> if (a.tName < b.tName) -1 else if (a.tName > b.tName) 1 else 0)
+            |> colTestId("w3-col-name"),
+        dataColumn("Score", 80.0, r -> carafe.dsl.text(intToStr(r.tScore)) |> size(12.0))
+            |> colAlignRight
+            |> colSortable((a, b) -> a.tScore - b.tScore)
+            |> colTestId("w3-col-score"),
+    ];
+    let ascRows = sortTableRows(small, cols, SortState { colIdx: 2, dir: SortAsc });
+    match ascRows {
+        Cons(first, _) -> assert(first.tScore == 10),
+        Nil -> assert(false),
+    };
+    let descRows = sortTableRows(small, cols, SortState { colIdx: 2, dir: SortDesc });
+    match descRows {
+        Cons(first, _) -> assert(first.tScore == 30),
+        Nil -> assert(false),
+    };
+
+    // Virtualized 200-row table + sort + multi-select + loading/empty states
+    let rowsSig = signal(makeSampleRows(200));
+    let sortSig = signal(sortStateNone());
+    let selSig: Signal (List Int) = signal(Nil);
+    let loadSig = signal(false);
+    let dtT = testerNewDsl(640.0, 400.0, () ->
+        intoView(
+            dataTable(rowsSig, r -> r.tId, cols)
+                |> tableSortState(sortSig)
+                |> tableMultiSelect(selSig)
+                |> tableRowHeight(32.0)
+                |> tableHeaderHeight(34.0)
+                |> tableHeight(200.0)
+                |> tableLoading(() -> get(loadSig))
+                |> tableEmpty("Empty table", "Add a row to begin")
+                |> tableTestId("w3-dt")
+        ) |> fillW |> pad(16.0)
+    );
+    let _ = testerStep(dtT);
+    assert(testerHasDrawnText(dtT, "Name"));
+    assert(testerHasDrawnText(dtT, "Item 0"));
+    assert(!testerHasDrawnText(dtT, "Item 190")); // virtualized out of view
+
+    // Click Score header: SortAsc -> SortDesc -> SortNone
+    assert(testerClickTag(dtT, "w3-col-score"));
+    let _ = testerStep(dtT);
+    assert(get(sortSig) == SortState { colIdx: 2, dir: SortAsc });
+    assert(testerClickTag(dtT, "w3-col-score"));
+    let _ = testerStep(dtT);
+    assert(get(sortSig) == SortState { colIdx: 2, dir: SortDesc });
+    assert(testerClickTag(dtT, "w3-col-score"));
+    let _ = testerStep(dtT);
+    assert(get(sortSig) == sortStateNone());
+
+    // Select-all toggle
+    assert(testerClickTag(dtT, "w3-dt-select-all"));
+    let _ = testerStep(dtT);
+    assert(std.list.listLen(get(selSig)) == 200);
+    assert(testerClickTag(dtT, "w3-dt-select-all"));
+    let _ = testerStep(dtT);
+    assert(std.list.listLen(get(selSig)) == 0);
+
+    // Loading state keeps header visible
+    loadSig := true;
+    let _ = testerStep(dtT);
+    assert(testerHasDrawnText(dtT, "Name"));
+    assert(testerHasDrawnText(dtT, "Loading…"));
+
+    // Empty state keeps header visible
+    loadSig := false;
+    rowsSig := Nil;
+    let _ = testerStep(dtT);
+    assert(testerHasDrawnText(dtT, "Name"));
+    assert(testerHasDrawnText(dtT, "Empty table"));
+
+    printLn("[PASS] carafe_components.data_table (virtualList, sort rotation verified kernels, multi-select, loading/empty)")
+}
+
+def testWave3TreeView(): Void = {
+    // Verified kernels
+    assert(treeClampDepth(-1, 5) == 0);
+    assert(treeClampDepth(3, 5) == 3);
+    assert(treeClampDepth(9, 5) == 5);
+    assert(treeIndentPxInt(3, 18, 5) == 54);
+    assert(treeIndentPxInt(9, 18, 5) == 90);
+    assert(treeSafeIndex(0, 0) == -1);
+    assert(treeSafeIndex(-2, 4) == 0);
+    assert(treeSafeIndex(7, 4) == 3);
+    assert(treeParentTargetIdx(2, 0, 4) == 0);
+    assert(treeParentTargetIdx(2, -1, 4) == 2);
+
+    let roots = [
+        treeBranch("src", "src", "src", [
+            treeLeaf("main", "main.sdr", "main") |> treeNodeIcon(iconFile()),
+            treeBranch("ui", "ui", "ui", [
+                treeLeaf("btn", "button.sdr", "btn"),
+            ]) |> treeNodeIcon(iconFolder()),
+            treeLeaf("locked", "locked.sdr", "locked") |> treeNodeDisabled(true),
+        ]) |> treeNodeIcon(iconFolder()),
+        treeLeaf("readme", "README.md", "readme") |> treeNodeIcon(iconFile()),
+    ];
+    let f0 = flattenTree(roots, Nil, 10);
+    assert(std.list.listLen(f0) == 2);
+    let f1 = flattenTree(roots, ["src"], 10);
+    assert(std.list.listLen(f1) == 5);
+
+    let expSig: Signal (List String) = signal(Nil);
+    let selSig: Signal (Option String) = signal(None);
+    let picked = cell "";
+    let tvT = testerNewDsl(420.0, 400.0, () ->
+        intoView(
+            treeView(roots, expSig)
+                |> treeSelected(selSig)
+                |> treeOnSelect(fr -> { picked <- fr.rowKey })
+                |> treeIndent(16)
+                |> treeMaxDepth(8)
+                |> treeTestId("w3-tv")
+        ) |> fillW |> pad(16.0)
+    );
+    let _ = testerStep(tvT);
+    assert(testerHasDrawnText(tvT, "src"));
+    assert(!testerHasDrawnText(tvT, "main.sdr"));
+    assert(strContains(testerAriaLabel(tvT, "w3-tv-item-src"), "collapsed"));
+
+    // Click toggle chevron expands src
+    assert(testerClickTag(tvT, "w3-tv-toggle-src"));
+    let _ = testerStep(tvT);
+    assert(testerHasDrawnText(tvT, "main.sdr"));
+    assert(strContains(testerAriaLabel(tvT, "w3-tv-item-src"), "expanded"));
+
+    // Click main.sdr selects it
+    assert(testerClickTag(tvT, "w3-tv-item-main"));
+    let _ = testerStep(tvT);
+    assert(get(selSig) == Some("main"));
+    assert(@picked == "main");
+    assert(strContains(testerAriaLabel(tvT, "w3-tv-item-main"), "selected"));
+
+    // ArrowDown moves to ui, ArrowRight expands ui, ArrowLeft collapses ui
+    testerKey(tvT, "ArrowDown", false, false);
+    testerKey(tvT, "ArrowRight", false, false);
+    let _ = testerStep(tvT);
+    assert(testerHasDrawnText(tvT, "button.sdr"));
+    testerKey(tvT, "ArrowLeft", false, false);
+    let _ = testerStep(tvT);
+    assert(!testerHasDrawnText(tvT, "button.sdr"));
+
+    printLn("[PASS] carafe_components.tree_view (verified depth/indent/index kernels, expand/collapse, keyboard nav, ARIA)")
+}
+
+def testWave3CommandPalette(): Void = {
+    assert(paletteClampActiveIdx(0, 0) == -1);
+    assert(paletteClampActiveIdx(-4, 5) == 0);
+    assert(paletteClampActiveIdx(9, 5) == 4);
+
+    let lastRun = cell "";
+    let cmds = [
+        commandItem("new-file", "New File", () -> { lastRun <- "new-file" })
+            |> cmdGroup("File")
+            |> cmdShortcut("Cmd+N")
+            |> cmdIcon(iconFile()),
+        commandItem("save", "Save Document", () -> { lastRun <- "save" })
+            |> cmdGroup("File")
+            |> cmdShortcut("Cmd+S")
+            |> cmdDisabled(true),
+        commandItem("theme", "Toggle Dark Mode", () -> { lastRun <- "theme" })
+            |> cmdGroup("View")
+            |> cmdKeywords("appearance light"),
+    ];
+    let f1 = filterCommandItems(cmds, "APPEAR");
+    assert(std.list.listLen(f1) == 1);
+    let entries = buildPaletteEntries(cmds);
+    assert(std.list.listLen(entries) == 5); // 2 headers + 3 commands
+
+    let openSig = signal(false);
+    let cpT = testerNewDsl(700.0, 500.0, () ->
+        carafe.dsl.col([
+            intoView(
+                commandPalette(openSig, cmds)
+                    |> palettePlaceholder("Search commands…")
+                    |> palettePanelTestId("w3-cp-panel")
+                    |> paletteSearchTestId("w3-cp-search")
+            ),
+        ]) |> fill
+    );
+    let _ = testerStep(cpT);
+
+    openSig := true;
+    let _ = testerSettleAnims(cpT);
+    assert(testerHasDrawnText(cpT, "File"));
+    assert(testerHasDrawnText(cpT, "New File"));
+    assert(testerHasDrawnText(cpT, "Cmd+N"));
+    assert(testerHasDrawnText(cpT, "Toggle Dark Mode"));
+
+    // ArrowDown from "New File" (idx 0) skips disabled "Save Document" (idx 1) and lands on "Toggle Dark Mode" (idx 2)
+    testerKey(cpT, "ArrowDown", false, false);
+    testerKey(cpT, "Enter", false, false);
+    let _ = testerSettleAnims(cpT);
+    assert(@lastRun == "theme");
+    assert(!get(openSig));
+
+    // Reopen and dismiss with Escape
+    openSig := true;
+    let _ = testerSettleAnims(cpT);
+    testerKey(cpT, "Escape", false, false);
+    let _ = testerSettleAnims(cpT);
+    assert(!get(openSig));
+
+    printLn("[PASS] carafe_components.command_palette (filter, grouping, shortcuts, disabled-skip roving, Enter/ESC)")
+}
+
+def testWave3StructureWidgets(): Void = {
+    // 1. Accordion pure transition
+    assert(accordionNextExpanded(AccordionSingle, ["a"], "b") == ["b"]);
+    assert(accordionNextExpanded(AccordionSingle, ["a"], "a") == Nil);
+    assert(accordionNextExpanded(AccordionMultiple, ["a"], "b") == ["a", "b"]);
+    assert(accordionNextExpanded(AccordionMultiple, ["a", "b"], "a") == ["b"]);
+
+    // 2. Avatar & AvatarGroup verified overflow kernels
+    assert(avatarOverflowCount(6, 4) == 2);
+    assert(avatarVisibleCount(6, 4) == 4);
+    assert(avatarOverflowCount(3, 4) == 0);
+    assert(avatarVisibleCount(3, 4) == 3);
+    assert(avatarExtractInitials("Ada Lovelace") == "AL");
+    assert(avatarExtractInitials("Sidra") == "S");
+
+    // 3. Breadcrumb verified collapse kernels
+    assert(!breadcrumbShouldCollapse(3, 3));
+    assert(breadcrumbShouldCollapse(5, 3));
+    assert(breadcrumbTailStart(5, 3) == 3);
+
+    // 4. Pagination verified kernels
+    assert(pageTotalFromItems(0, 10) == 1);
+    assert(pageTotalFromItems(25, 10) == 3);
+    assert(pageClamp(0, 10) == 1);
+    assert(pageClamp(15, 10) == 10);
+    assert(pageWindowStart(5, 10, 1) == 4);
+    assert(pageWindowEnd(5, 10, 1) == 6);
+    assert(pageRangeValid(4, 6, 10));
+    let pMid = paginationBuildItems(5, 10, 1);
+    assert(pMid == [PageNum(1), PageEllipsis, PageNum(4), PageNum(5), PageNum(6), PageEllipsis, PageNum(10)]);
+    let pSingleGap = paginationBuildItems(3, 6, 1);
+    assert(pSingleGap == [PageNum(1), PageNum(2), PageNum(3), PageNum(4), PageNum(5), PageNum(6)]);
+
+    let accExp: Signal (List String) = signal(Nil);
+    let tagClosed = cell false;
+    let tagSel = signal(false);
+    let bcHit = cell "";
+    let pageSig = signal(1);
+
+    let stT = testerNewDsl(640.0, 560.0, () ->
+        carafe.dsl.col([
+            intoView(
+                accordion([
+                    accordionItem("a", "Section A", () -> carafe.dsl.text("Body A") |> size(12.0)),
+                    accordionItem("b", "Section B", () -> carafe.dsl.text("Body B") |> size(12.0)),
+                ], accExp)
+                    |> accordionSingle
+                    |> accordionTestId("w3-acc")
+            ),
+            intoView(
+                avatarGroup([
+                    avatar("Ada Lovelace"),
+                    avatar("Alan Turing"),
+                    avatar("Grace Hopper"),
+                    avatar("Donald Knuth"),
+                    avatar("Barbara Liskov"),
+                    avatar("Leslie Lamport"),
+                ])
+                    |> avatarGroupMax(4)
+                    |> avatarGroupSize(AvatarSm)
+                    |> avatarGroupTestId("w3-avg")
+            ),
+            carafe.dsl.row([
+                intoView(
+                    tag("Beta")
+                        |> tagAccent
+                        |> tagSelected(() -> get(tagSel))
+                        |> tagOnClick(() -> { tagSel := !(get(tagSel)) })
+                        |> tagClosable(() -> { tagClosed <- true })
+                        |> tagTestId("w3-tag")
+                ),
+            ]),
+            intoView(
+                breadcrumb([
+                    breadcrumbItem("Home", () -> { bcHit <- "home" }),
+                    breadcrumbItem("Projects", () -> { bcHit <- "projects" }),
+                    breadcrumbItem("Carafe", () -> { bcHit <- "carafe" }),
+                    breadcrumbItem("Wave 3", () -> { bcHit <- "w3" }),
+                    breadcrumbCurrent("Components"),
+                ])
+                    |> breadcrumbMaxVisible(3)
+                    |> breadcrumbTestId("w3-bc")
+            ),
+            intoView(
+                pagination(pageSig, 10)
+                    |> paginationSiblings(1)
+                    |> paginationTestId("w3-pg")
+            ),
+        ]) |> fillW |> pad(16.0) |> gap(16.0)
+    );
+    let _ = testerStep(stT);
+
+    // Accordion single mode
+    assert(testerClickTag(stT, "w3-acc-trigger-a"));
+    let _ = testerSettleAnims(stT);
+    assert(testerHasDrawnText(stT, "Body A"));
+    assert(strContains(testerAriaLabel(stT, "w3-acc-trigger-a"), "expanded"));
+    assert(testerClickTag(stT, "w3-acc-trigger-b"));
+    let _ = testerSettleAnims(stT);
+    assert(!testerHasDrawnText(stT, "Body A"));
+    assert(testerHasDrawnText(stT, "Body B"));
+
+    // AvatarGroup overflow +2
+    assert(testerHasDrawnText(stT, "AL"));
+    assert(testerHasDrawnText(stT, "+2"));
+
+    // Tag select & close
+    assert(testerClickTag(stT, "w3-tag"));
+    let _ = testerStep(stT);
+    assert(get(tagSel));
+    assert(strContains(testerAriaLabel(stT, "w3-tag"), "selected"));
+    assert(testerClickTag(stT, "w3-tag-close"));
+    let _ = testerStep(stT);
+    assert(@tagClosed);
+
+    // Breadcrumb collapse & click
+    assert(testerHasDrawnText(stT, "Home"));
+    assert(testerHasDrawnText(stT, "…"));
+    assert(testerHasDrawnText(stT, "Components"));
+    assert(!testerHasDrawnText(stT, "Projects"));
+    assert(testerClickTag(stT, "w3-bc-item-0"));
+    let _ = testerStep(stT);
+    assert(@bcHit == "home");
+
+    // Pagination prev blocked at 1, next -> 2, jump to 10
+    assert(testerClickTag(stT, "w3-pg-prev"));
+    let _ = testerStep(stT);
+    assert(get(pageSig) == 1);
+    assert(testerClickTag(stT, "w3-pg-next"));
+    let _ = testerStep(stT);
+    assert(get(pageSig) == 2);
+    assert(testerClickTag(stT, "w3-pg-page-10"));
+    let _ = testerStep(stT);
+    assert(get(pageSig) == 10);
+
+    printLn("[PASS] carafe_components.structure (Accordion, AvatarGroup, Tag/Chip, Breadcrumb, Pagination)")
+}
+
 def main(): Void = {
     testGenericTabsAndForm();
     testVectorIcons();
@@ -1894,5 +2327,9 @@ def main(): Void = {
     testWave2SelectAndCombobox();
     testWave2DateAndTimePickers();
     testWave2FormFieldPasswordOtp();
+    testWave3DataTable();
+    testWave3TreeView();
+    testWave3CommandPalette();
+    testWave3StructureWidgets();
     printLn("ALL carafe_components tests passed.")
 }

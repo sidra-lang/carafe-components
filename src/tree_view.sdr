@@ -1,0 +1,494 @@
+// Carafe Components Layer 6 (`carafe_components.tree_view`):
+// Collapsible hierarchical `TreeView` supporting arbitrary depth, indentation, selection,
+// disabled nodes, and full keyboard navigation (`ArrowDown`/`ArrowUp`/`ArrowRight`/`ArrowLeft`/
+// `Home`/`End`/`Enter`/`Space`) backed by `carafe_components.a11y.RovingController`,
+// `ariaExpanded`, and `ariaSelected`.
+//
+// Spec-First `verified def` kernels:
+//   - `treeClampDepth`: clamps indentation depth to `[0, maxDepth]`
+//   - `treeIndentPxInt`: bounded non-negative pixel indentation from clamped depth
+//   - `treeSafeIndex`: safe flat visible-list index (`-1` iff empty, else `[0, len - 1]`)
+//   - `treeParentTargetIdx`: safe parent fallback index on `ArrowLeft` collapse
+//
+// Zero host FFI; zero `carafe.flex`; zero L3 / CPS promotion; zero gradients; zero shadows.
+
+use std.option.{Option, Some, None}
+use std.control.{(|>)}
+use std.list.{listLen, listNth, listAppend}
+use std.vec.{Vec, vecNew, vecPush, vecToList}
+use std.str.intToStr
+use carafe.geom.{CursorPointer, CursorNotAllowed, maxFloat}
+use carafe.color.transparent
+use carafe.reactive.Env
+use carafe.signal.{Signal, signal, get, set, peek, setEq, (:=)}
+use carafe.tree.{TreeNode, NodeIcon, setNodeIcon, setNodeFocusable, setTreeFocusedId, markNodePaintDirty}
+use carafe.view.{
+    View, withNode,
+    fillW, growW, width, height, minWidth, minHeight,
+    pad, padXY, padTRBL, gap, alignMid, alignStretch, justifyMid, clip,
+    bg, hoverBg, border, radius, opacity,
+    size, weight, maxLines, ink, cursor, ariaLabel,
+    onClick, onKey, testId
+}
+use carafe.dsl.{Build, empty, emptyBox, col, row, text, when, switchView, buildList, emit}
+use carafe_components.theme.{T, tok}
+use carafe_components.icon.{IconSpec, iconChevronRight, iconChevronDown}
+use carafe_components.a11y.{
+    RovingVertical, RovingClamp,
+    rovingController, rovingSetEnabledFn, rovingSetCount, rovingSetActive, rovingActiveIndex,
+    rovingHandleKey, ariaRole, ariaExpanded, ariaSelected, focusVisibleRing
+}
+use carafe_components.ui.{IntoView, intoView}
+
+// ============================================================================
+// Core Tree Types & Spec-First Verified Kernels
+// ============================================================================
+
+/// Recursive tree node definition for `treeView`.
+pub data TreeNodeData a {
+    nodeKey: String,
+    nodeLabel: String,
+    nodeValue: a,
+    nodeIconSpec: Option IconSpec,
+    nodeChildren: List (TreeNodeData a),
+    nodeDisabled: Bool,
+    nodeTid: String,
+}
+
+/// Flattened visible row produced by DFS over `TreeNodeData` respecting `expandedKeys`.
+pub data FlatTreeRow a {
+    rowKey: String,
+    rowLabel: String,
+    rowValue: a,
+    rowIconSpec: Option IconSpec,
+    rowDepth: Int,
+    rowHasChildren: Bool,
+    rowExpanded: Bool,
+    rowDisabled: Bool,
+    rowParentKey: Option String,
+    rowTid: String,
+}
+
+/// Construct a leaf `TreeNodeData`.
+pub def treeLeaf(key: String, label: String, value: a): TreeNodeData a = TreeNodeData {
+    nodeKey: key,
+    nodeLabel: label,
+    nodeValue: value,
+    nodeIconSpec: None,
+    nodeChildren: Nil,
+    nodeDisabled: false,
+    nodeTid: "",
+}
+
+/// Construct a branch `TreeNodeData` with children.
+pub def treeBranch(key: String, label: String, value: a, children: List (TreeNodeData a)): TreeNodeData a =
+    TreeNodeData {
+        nodeKey: key,
+        nodeLabel: label,
+        nodeValue: value,
+        nodeIconSpec: None,
+        nodeChildren: children,
+        nodeDisabled: false,
+        nodeTid: "",
+    }
+
+pub def treeNodeIcon(ic: IconSpec): TreeNodeData a -> TreeNodeData a = n -> TreeNodeData { ..n, nodeIconSpec: Some(ic) }
+pub def treeNodeDisabled(flag: Bool): TreeNodeData a -> TreeNodeData a = n -> TreeNodeData { ..n, nodeDisabled: flag }
+pub def treeNodeTestId(tid: String): TreeNodeData a -> TreeNodeData a = n -> TreeNodeData { ..n, nodeTid: tid }
+
+/// Clamp nesting depth into `[0, maxDepth]`.
+pub verified def treeClampDepth(depth: Int, maxDepth: Int): Int
+    requires maxDepth >= 0
+    ensures d -> d >= 0 && d <= maxDepth
+        && (depth < 0 ==> d == 0)
+        && (depth > maxDepth ==> d == maxDepth)
+        && (depth >= 0 && depth <= maxDepth ==> d == depth)
+= if (depth < 0) 0
+  else if (depth > maxDepth) maxDepth
+  else depth
+
+/// Compute bounded pixel indentation from `(depth, indentStep, maxDepth)`.
+pub verified def treeIndentPxInt(depth: Int, indentStep: Int, maxDepth: Int): Int
+    requires indentStep >= 0 && indentStep <= 64 && maxDepth >= 0 && maxDepth <= 64
+    ensures px -> px >= 0 && px <= 4096
+        && (depth <= 0 || maxDepth == 0 || indentStep == 0 ==> px == 0)
+        && px == treeClampDepth(depth, maxDepth) * indentStep
+= treeClampDepth(depth, maxDepth) * indentStep
+
+/// Safe index into a flattened visible tree list (`-1` iff empty, else `[0, len - 1]`).
+pub verified def treeSafeIndex(idx: Int, len: Int): Int
+    requires len >= 0
+    ensures r -> (len == 0 ==> r == -1)
+        && (len > 0 ==> r >= 0 && r < len)
+        && (len > 0 && idx >= 0 && idx < len ==> r == idx)
+        && (len > 0 && idx < 0 ==> r == 0)
+        && (len > 0 && idx >= len ==> r == len - 1)
+= if (len <= 0) -1
+  else if (idx < 0) 0
+  else if (idx >= len) len - 1
+  else idx
+
+/// Target index when pressing `ArrowLeft` on a leaf/collapsed node: jump to `parentIdx` when valid,
+/// otherwise stay on clamped `curIdx`.
+pub verified def treeParentTargetIdx(curIdx: Int, parentIdx: Int, len: Int): Int
+    requires len >= 0
+    ensures r -> (len == 0 ==> r == -1)
+        && (len > 0 ==> r >= 0 && r < len)
+        && (len > 0 && parentIdx >= 0 && parentIdx < len ==> r == parentIdx)
+= if (len <= 0) -1
+  else if (parentIdx >= 0 && parentIdx < len) parentIdx
+  else treeSafeIndex(curIdx, len)
+
+// ============================================================================
+// Pure List & Flattening Helpers
+// ============================================================================
+
+def strListContains(xs: List String, target: String): Bool = {
+    let found = cell false;
+    for x in xs {
+        if (x == target) { found <- true }
+    };
+    @found
+}
+
+def strListRemove(xs: List String, target: String): List String = {
+    let out: Vec String = vecNew();
+    for x in xs {
+        if (x != target) { vecPush(out, x) }
+    };
+    vecToList(out)
+}
+
+def strListAdd(xs: List String, target: String): List String =
+    if (strListContains(xs, target)) xs else listAppend(xs, [target])
+
+def strListToggle(xs: List String, target: String): List String =
+    if (strListContains(xs, target)) strListRemove(xs, target)
+    else listAppend(xs, [target])
+
+def flattenInto(
+    nodes: List (TreeNodeData a),
+    expandedKeys: List String,
+    depth: Int,
+    maxDepth: Int,
+    parentKey: Option String,
+    out: Vec (FlatTreeRow a)
+): Void = {
+    for n in nodes {
+        let hasKids = listLen(n.nodeChildren) > 0;
+        let isExp = hasKids && strListContains(expandedKeys, n.nodeKey);
+        vecPush(out, FlatTreeRow {
+            rowKey: n.nodeKey,
+            rowLabel: n.nodeLabel,
+            rowValue: n.nodeValue,
+            rowIconSpec: n.nodeIconSpec,
+            rowDepth: treeClampDepth(depth, maxDepth),
+            rowHasChildren: hasKids,
+            rowExpanded: isExp,
+            rowDisabled: n.nodeDisabled,
+            rowParentKey: parentKey,
+            rowTid: n.nodeTid,
+        });
+        if (isExp) {
+            flattenInto(n.nodeChildren, expandedKeys, depth + 1, maxDepth, Some(n.nodeKey), out)
+        }
+    }
+}
+
+/// Flatten `roots` in pre-order DFS respecting `expandedKeys`, clamping row depth to `maxDepth`.
+pub def flattenTree(
+    roots: List (TreeNodeData a),
+    expandedKeys: List String,
+    maxDepth: Int
+): List (FlatTreeRow a) = {
+    let safeMax = if (maxDepth < 0) 0 else maxDepth;
+    let out: Vec (FlatTreeRow a) = vecNew();
+    flattenInto(roots, expandedKeys, 0, safeMax, None, out);
+    vecToList(out)
+}
+
+def findFlatRowIdxByKey(rows: List (FlatTreeRow a), targetKey: String): Int = {
+    let i = cell 0;
+    let found = cell (-1);
+    for r in rows {
+        if (@found < 0 && r.rowKey == targetKey) { found <- @i };
+        i <- @i + 1
+    };
+    @found
+}
+
+def flatRowEnabledAt(rows: List (FlatTreeRow a), idx: Int): Bool = match listNth(rows, idx) {
+    Some(r) -> !(r.rowDisabled),
+    None -> false,
+}
+
+def tvIconDsl(spec: IconSpec, sz: Float): View / Build = {
+    let v = emptyBox() |> width(sz) |> height(sz);
+    withNode(v, (n: TreeNode) -> {
+        setNodeIcon(n, NodeIcon {
+            ..carafe.tree.nodeIcon(n),
+            hasIcon: true,
+            path: spec.path,
+            viewBox: spec.viewBox,
+            strokeWidth: spec.strokeWidth,
+            flags: spec.flags,
+        });
+        markNodePaintDirty(v.tree, v.id)
+    })
+}
+
+// ============================================================================
+// TreeView Pipeable Builder & Rendering
+// ============================================================================
+
+/// Pipeable builder spec for `treeView`.
+pub data TreeViewSpec a {
+    roots: List (TreeNodeData a),
+    expandedSig: Signal (List String),
+    selectedSig: Option (Signal (Option String)),
+    onSelectOpt: Option (TreeNodeData a -> Void),
+    onSelectRowOpt: Option (FlatTreeRow a -> Void),
+    indentStepPx: Int,
+    maxIndentDepth: Int,
+    rowH: Float,
+    ariaLbl: String,
+    tid: String,
+}
+
+/// Construct a collapsible `treeView` bound to `expanded: Signal (List String)`.
+pub def treeView(
+    roots: List (TreeNodeData a),
+    expanded: Signal (List String)
+): TreeViewSpec a = TreeViewSpec {
+    roots: roots,
+    expandedSig: expanded,
+    selectedSig: None,
+    onSelectOpt: None,
+    onSelectRowOpt: None,
+    indentStepPx: 18,
+    maxIndentDepth: 12,
+    rowH: 30.0,
+    ariaLbl: "Tree view",
+    tid: "ui-treeview",
+}
+
+pub def treeSelected(sig: Signal (Option String)): TreeViewSpec a -> TreeViewSpec a =
+    sp -> TreeViewSpec { ..sp, selectedSig: Some(sig) }
+
+pub def treeOnSelect(cb: FlatTreeRow a -> Void): TreeViewSpec a -> TreeViewSpec a =
+    sp -> TreeViewSpec { ..sp, onSelectRowOpt: Some(cb) }
+
+pub def treeIndent(px: Int): TreeViewSpec a -> TreeViewSpec a =
+    sp -> TreeViewSpec { ..sp, indentStepPx: if (px < 0) 0 else if (px > 64) 64 else px }
+
+pub def treeMaxDepth(d: Int): TreeViewSpec a -> TreeViewSpec a =
+    sp -> TreeViewSpec { ..sp, maxIndentDepth: if (d < 0) 0 else if (d > 64) 64 else d }
+
+pub def treeRowHeight(h: Float): TreeViewSpec a -> TreeViewSpec a =
+    sp -> TreeViewSpec { ..sp, rowH: maxFloat(22.0, h) }
+
+pub def treeAriaLabel(lbl: String): TreeViewSpec a -> TreeViewSpec a =
+    sp -> TreeViewSpec { ..sp, ariaLbl: lbl }
+
+pub def treeTestId(tid: String): TreeViewSpec a -> TreeViewSpec a =
+    sp -> TreeViewSpec { ..sp, tid: tid }
+
+instance IntoView (TreeViewSpec a) {
+    def intoView(sp: TreeViewSpec a): View / {Build, Env} = {
+        let rc = rovingController(0, RovingVertical, RovingClamp);
+        let rootRef: Cell (Option (carafe.tree.UiTree, Int)) = cell None;
+        let focusRoot = () -> match @rootRef {
+            Some((t, rid)) -> setTreeFocusedId(t, rid),
+            None -> (),
+        };
+        let curRows = () -> flattenTree(sp.roots, peek(sp.expandedSig), sp.maxIndentDepth);
+        let selectRow = (fr: FlatTreeRow a) -> {
+            if (!(fr.rowDisabled)) {
+                match sp.selectedSig {
+                    Some(sig) -> { let _ = setEq(sig, Some(fr.rowKey)); () },
+                    None -> (),
+                };
+                match sp.onSelectRowOpt {
+                    Some(cb) -> cb(fr),
+                    None -> (),
+                }
+            }
+        };
+        let handleKey = (key: String, _shift: Bool, _cmd: Bool) -> {
+            let rows = curRows();
+            let count = listLen(rows);
+            if (count <= 0) false
+            else {
+                rovingSetCount(rc, count);
+                rovingSetEnabledFn(rc, idx -> flatRowEnabledAt(rows, idx));
+                let curIdx = treeSafeIndex(rovingActiveIndex(rc), count);
+                if (key == "ArrowRight") {
+                    match listNth(rows, curIdx) {
+                        Some(fr) if (fr.rowHasChildren && !(fr.rowExpanded)) -> {
+                            set(sp.expandedSig, strListAdd(peek(sp.expandedSig), fr.rowKey));
+                            true
+                        },
+                        Some(fr) if (fr.rowHasChildren && fr.rowExpanded && curIdx + 1 < count) -> {
+                            rovingSetActive(rc, curIdx + 1);
+                            true
+                        },
+                        _ -> false,
+                    }
+                } else if (key == "ArrowLeft") {
+                    match listNth(rows, curIdx) {
+                        Some(fr) if (fr.rowHasChildren && fr.rowExpanded) -> {
+                            set(sp.expandedSig, strListRemove(peek(sp.expandedSig), fr.rowKey));
+                            true
+                        },
+                        Some(fr) -> match fr.rowParentKey {
+                            Some(pk) -> {
+                                let pIdx = findFlatRowIdxByKey(rows, pk);
+                                let nextIdx = treeParentTargetIdx(curIdx, pIdx, count);
+                                rovingSetActive(rc, nextIdx);
+                                nextIdx != curIdx
+                            },
+                            None -> false,
+                        },
+                        None -> false,
+                    }
+                } else if (key == "Enter" || key == " ") {
+                    match listNth(rows, curIdx) {
+                        Some(fr) if (!(fr.rowDisabled)) -> {
+                            selectRow(fr);
+                            true
+                        },
+                        _ -> false,
+                    }
+                } else {
+                    match rovingHandleKey(RovingVertical, RovingClamp, curIdx, count, idx -> flatRowEnabledAt(rows, idx), key) {
+                        Some(nextIdx) -> {
+                            rovingSetActive(rc, nextIdx);
+                            true
+                        },
+                        None -> false,
+                    }
+                }
+            }
+        };
+
+        let body = switchView(sp.expandedSig, expKeys -> {
+            let flat = flattenTree(sp.roots, expKeys, sp.maxIndentDepth);
+            let total = listLen(flat);
+            rovingSetCount(rc, total);
+            rovingSetEnabledFn(rc, idx -> flatRowEnabledAt(flat, idx));
+            // Align active cursor with selected key if roaming hasn't picked one yet
+            if (rovingActiveIndex(rc) < 0 && total > 0) {
+                match sp.selectedSig {
+                    Some(sig) -> match peek(sig) {
+                        Some(sk) -> {
+                            let si = findFlatRowIdxByKey(flat, sk);
+                            if (si >= 0) { rovingSetActive(rc, si) }
+                        },
+                        None -> (),
+                    },
+                    None -> (),
+                }
+            };
+            let views = buildList(() -> {
+                let ri = cell 0;
+                for fr in flat {
+                    let rowIdx = @ri;
+                    let rKey = fr.rowKey;
+                    let dis = fr.rowDisabled;
+                    let indentPx = intToFloat(treeIndentPxInt(fr.rowDepth, sp.indentStepPx, sp.maxIndentDepth));
+                    let isSelFn = () -> match sp.selectedSig {
+                        Some(sig) -> match get(sig) { Some(sk) -> sk == rKey, None -> false },
+                        None -> false,
+                    };
+                    let isActFn = () -> rovingActiveIndex(rc) == rowIdx;
+                    let chevron = if (fr.rowHasChildren) {
+                        let ic = if (fr.rowExpanded) iconChevronDown() else iconChevronRight();
+                        row([tvIconDsl(ic, 13.0) |> ink(T.inkMuted)])
+                            |> width(18.0)
+                            |> height(18.0)
+                            |> alignMid
+                            |> justifyMid
+                            |> radius(T.radiusSm)
+                            |> hoverBg(T.surfaceActive)
+                            |> cursor(if (dis) CursorNotAllowed else CursorPointer)
+                            |> onClick(() -> {
+                                if (!dis) {
+                                    rovingSetActive(rc, rowIdx);
+                                    focusRoot();
+                                    set(sp.expandedSig, strListToggle(peek(sp.expandedSig), rKey))
+                                }
+                            })
+                            |> testId(sp.tid + "-toggle-" + rKey)
+                    } else {
+                        emptyBox() |> width(18.0) |> height(18.0)
+                    };
+                    let leadIcon = match fr.rowIconSpec {
+                        Some(ic) -> tvIconDsl(ic, 14.0) |> ink(if (dis) T.inkSubtle else T.inkMuted),
+                        None -> empty(),
+                    };
+                    let r0 = row([
+                        chevron,
+                        leadIcon,
+                        text(fr.rowLabel)
+                            |> growW(1.0)
+                            |> minWidth(0.0)
+                            |> maxLines(1)
+                            |> size(T.fontSm)
+                            |> weight(if (isSelFn()) 600 else 450)
+                            |> ink(tok(th ->
+                                if (dis) th.colors.inkSubtle
+                                else if (isSelFn()) th.colors.ink
+                                else th.colors.ink
+                            )),
+                    ])
+                        |> fillW
+                        |> height(sp.rowH)
+                        |> padTRBL(0.0, 8.0, 0.0, 6.0 + indentPx)
+                        |> gap(4.0)
+                        |> alignMid
+                        |> bg(tok(th ->
+                            if (isSelFn()) th.surfaces.surfaceSelected
+                            else if (!dis && isActFn()) th.colors.surfaceHover
+                            else transparent()
+                        ))
+                        |> hoverBg(tok(th -> if (dis) transparent() else th.colors.surfaceHover))
+                        |> focusVisibleRing
+                        |> radius(T.radiusSm)
+                        |> opacity(if (dis) 0.55 else 1.0)
+                        |> cursor(if (dis) CursorNotAllowed else CursorPointer)
+                        |> onClick(() -> {
+                            if (!dis) {
+                                rovingSetActive(rc, rowIdx);
+                                focusRoot();
+                                selectRow(fr)
+                            }
+                        })
+                        |> onKey(handleKey)
+                        |> ariaLabel(fr.rowLabel)
+                        |> ariaRole("treeitem")
+                        |> ariaSelected(isSelFn);
+                    let r1 = if (fr.rowHasChildren) r0 |> ariaExpanded(() -> fr.rowExpanded) else r0;
+                    let r2 = if (strLen(fr.rowTid) > 0) r1 |> testId(fr.rowTid)
+                        else r1 |> testId(sp.tid + "-item-" + rKey);
+                    emit(r2);
+                    ri <- rowIdx + 1
+                }
+            });
+            col(views) |> fillW |> gap(1.0) |> alignStretch
+        }) |> fillW;
+
+        let root0 = col([body])
+            |> fillW
+            |> pad(4.0)
+            |> alignStretch
+            |> focusVisibleRing
+            |> onKey(handleKey)
+            |> ariaLabel(sp.ariaLbl)
+            |> ariaRole("tree")
+            |> testId(sp.tid);
+        withNode(root0, (n: TreeNode) -> {
+            rootRef <- Some((root0.tree, root0.id));
+            setNodeFocusable(n, true)
+        })
+    }
+}

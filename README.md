@@ -20,6 +20,10 @@ Provides the theme token system, optical-stroke vector icons, pipeable modern UI
 | `carafe_components.markdown` | Flat minimalist Markdown renderer backed by `sidra-lang/markdown.sdr`, `Env`-derived `MdStyle`, `MdHooks`, math & custom block/fence slots |
 | `carafe_components.chart` | Pure GPU DisplayList charts (`sparkline`, `barChart`, `hbarChart`, `lineChart`, `areaChart`, `donutChart`, `scatterChart`) with hover crosshair & tooltip |
 | `carafe_components.overlay` | Theme- & icon-aware overlay components and helpers: `dialog` / `alertDialog`, `dropdownMenu` / `contextMenu` (actions, dividers, labels, checkbox, radio, submenu, roving keyboard nav), `tooltip` (delayed hover, edge avoidance), `installCarafeThemeBridge`, `themeFloatingSurface`, `defaultToastSurface`, `themedToastHost`, `MenuItem` builders |
+| `carafe_components.data_table` | Virtualized `dataTable` backed by `carafe.list.virtualList` with fixed header, column alignment, sortable headers (verified `tableNextSortState` rotation & `tableSortIndexValid`/`tableClampColIdx`/`tableClampColWidth` kernels), single/multi row selection, loading & empty states |
+| `carafe_components.tree_view` | Collapsible hierarchical `treeView` with arbitrary nesting, `RovingController` keyboard nav (`ArrowUp`/`Down`/`Right`/`Left`/`Home`/`End`/`Enter`), `ariaExpanded`/`ariaSelected`, and verified `treeClampDepth`/`treeIndentPxInt`/`treeSafeIndex`/`treeParentTargetIdx` kernels |
+| `carafe_components.command_palette` | `Cmd+K` global `commandPalette` built on `carafe.overlay.modal` + `RovingController` with live case-insensitive filtering, section grouping, shortcut badges, keyboard execution, and smooth enter/exit motion |
+| `carafe_components.structure` | High-frequency flat structural components: `accordion` (`AccordionSingle`/`AccordionMultiple` with `crossfadeReveal` & `ariaExpanded`), `avatar` / `avatarGroup` (verified `avatarOverflowCount`/`avatarVisibleCount`), `tag` / `chip` (tones, closable `×`, selectable), `breadcrumb` (separator & verified long-trail collapse), and `pagination` (verified `pageClamp`/`pageWindowStart`/`pageWindowEnd`/`pageTotalFromItems`) |
 
 ## Usage
 

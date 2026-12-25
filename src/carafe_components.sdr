@@ -151,3 +151,43 @@ pub use carafe_components.overlay.{
     TooltipSpec, tooltip, tooltipDyn,
     tooltipPlacement, tooltipDelayMs, tooltipMaxWidth, tooltipGap, tooltipDisabled, tooltipTestId
 }
+pub use carafe_components.data_table.{
+    TableAlign, TableLeft, TableCenter, TableRight,
+    SortDir, SortNone, SortAsc, SortDesc, SortState, sortStateNone,
+    TableSelectMode, SelectNone, SelectSingle, SelectMulti,
+    DataColumn, dataColumn, dataColumnGrow, colAlign, colAlignCenter, colAlignRight, colMinWidth, colWidth, colGrow, colSortable, colTestId,
+    tableClampColIdx, tableSortIndexValid, tableNextSortState, tableClampColWidth, tableEffectiveCmp, sortTableRows,
+    DataTableSpec, dataTable, dataTableOn, tableSortState, tableSingleSelect, tableMultiSelect, tableShowCheckboxes,
+    tableRowHeight, tableHeaderHeight, tableHeight, tableStriped, tableLoading, tableEmpty, tableEmptyView,
+    tableScrollController, tableOnRowClick, tableTestId
+}
+pub use carafe_components.tree_view.{
+    TreeNodeData, FlatTreeRow, treeLeaf, treeBranch, treeNodeIcon, treeNodeDisabled, treeNodeTestId,
+    treeClampDepth, treeIndentPxInt, treeSafeIndex, treeParentTargetIdx, flattenTree,
+    TreeViewSpec, treeView, treeSelected, treeOnSelect, treeIndent, treeMaxDepth, treeRowHeight, treeAriaLabel, treeTestId
+}
+pub use carafe_components.command_palette.{
+    CommandItem, PaletteEntry, PaletteHeader, PaletteCommand,
+    commandItem, cmdGroup, cmdSubtitle, cmdKeywords, cmdShortcut, cmdIcon, cmdDisabled, cmdTestId,
+    paletteClampActiveIdx, filterCommandItems, buildPaletteEntries,
+    CommandPaletteSpec, commandPalette, commandPaletteOn,
+    palettePlaceholder, paletteEmptyText, paletteWidth, paletteMaxHeight, paletteCloseOnSelect,
+    palettePanelTestId, paletteBackdropTestId, paletteSearchTestId
+}
+pub use carafe_components.structure.{
+    AccordionMode, AccordionSingle, AccordionMultiple,
+    AccordionItem, accordionItem, accSubtitle, accIcon, accDisabled, accTestId, accordionNextExpanded,
+    AccordionSpec, accordion, accordionOn, accordionMode, accordionSingle, accordionMultiple, accordionBordered, accordionTestId,
+    AvatarSize, AvatarSm, AvatarMd, AvatarLg,
+    avatarOverflowCount, avatarVisibleCount, avatarExtractInitials,
+    AvatarSpec, avatar, avatarInitials, avatarIcon, avatarSize, avatarSm, avatarMd, avatarLg, avatarBg, avatarInk, avatarTestId,
+    AvatarGroupSpec, avatarGroup, avatarGroupMax, avatarGroupSize, avatarGroupGap, avatarGroupTestId,
+    TagTone, TagNeutral, TagAccent, TagSuccess, TagWarning, TagDanger,
+    TagSpec, tag, chip, tagTone, tagAccent, tagSuccess, tagWarning, tagDanger, tagIcon, tagClosable, tagSelected, tagOnClick, tagDisabled, tagTestId,
+    BreadcrumbItem, breadcrumbItem, breadcrumbCurrent, bcIcon, bcTestId,
+    breadcrumbShouldCollapse, breadcrumbTailStart,
+    BreadcrumbSpec, breadcrumb, breadcrumbSeparator, breadcrumbMaxVisible, breadcrumbTestId,
+    PaginationItem, PageNum, PageEllipsis,
+    pageTotalFromItems, pageClamp, pageWindowStart, pageWindowEnd, pageRangeValid, paginationBuildItems,
+    PaginationSpec, pagination, paginationOn, paginationSiblings, paginationTestId
+}

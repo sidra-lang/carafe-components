@@ -1,0 +1,962 @@
+// Carafe Components Layer 6 (`carafe_components.structure`):
+// High-frequency minimalist flat structural components:
+//   - `Accordion` (`AccordionSingle` / `AccordionMultiple` with `crossfadeReveal` & `ariaExpanded`)
+//   - `Avatar` & `AvatarGroup` (`sm`/`md`/`lg`, initials/icon, verified `+N` overflow count kernel)
+//   - `Tag` / `Chip` (tones, optional icon, closable `×`, selectable state)
+//   - `Breadcrumb` (custom separator & verified long-trail ellipsis collapse)
+//   - `Pagination` (prev/next, ellipsis page window, verified page clamping & window boundary kernels)
+//
+// Zero host FFI; zero `carafe.flex`; zero L3 / CPS promotion; zero gradients; zero shadows.
+
+use std.option.{Option, Some, None}
+use std.control.{(|>)}
+use std.list.{listLen, listNth, listAppend}
+use std.vec.{Vec, vecNew, vecPush, vecToList}
+use std.str.intToStr
+use carafe.geom.{CursorPointer, CursorNotAllowed, maxFloat}
+use carafe.color.{Color, transparent}
+use carafe.anim.easeOut
+use carafe.reactive.Env
+use carafe.signal.{Signal, signal, get, set, peek, setEq, (:=)}
+use carafe.motion.{transitionSpec, crossfadeReveal}
+use carafe.tree.{TreeNode, NodeIcon, setNodeIcon, setNodeFocusable, markNodePaintDirty}
+use carafe.view.{
+    View, withNode,
+    fillW, growW, width, height, minWidth, minHeight,
+    pad, padXY, padTRBL, gap, alignMid, alignStretch, justifyMid, clip,
+    bg, hoverBg, border, borderTRBL, radius, opacity,
+    size, weight, tabularNums, maxLines, ink, cursor, ariaLabel,
+    onClick, onKey, testId
+}
+use carafe.dsl.{Build, empty, emptyBox, col, row, text, when, switchView, buildList, emit}
+use carafe_components.theme.{T, tok}
+use carafe_components.icon.{IconSpec, iconChevronRight, iconChevronDown, iconChevronLeft, iconClose}
+use carafe_components.a11y.{ariaRole, ariaExpanded, ariaSelected, focusVisibleRing}
+use carafe_components.ui.{IntoView, intoView}
+
+def stIconDsl(spec: IconSpec, sz: Float): View / Build = {
+    let v = emptyBox() |> width(sz) |> height(sz);
+    withNode(v, (n: TreeNode) -> {
+        setNodeIcon(n, NodeIcon {
+            ..carafe.tree.nodeIcon(n),
+            hasIcon: true,
+            path: spec.path,
+            viewBox: spec.viewBox,
+            strokeWidth: spec.strokeWidth,
+            flags: spec.flags,
+        });
+        markNodePaintDirty(v.tree, v.id)
+    })
+}
+
+def stStrListContains(xs: List String, target: String): Bool = {
+    let found = cell false;
+    for x in xs {
+        if (x == target) { found <- true }
+    };
+    @found
+}
+
+def stStrListRemove(xs: List String, target: String): List String = {
+    let out: Vec String = vecNew();
+    for x in xs {
+        if (x != target) { vecPush(out, x) }
+    };
+    vecToList(out)
+}
+
+// ============================================================================
+// 1. Accordion (Single & Multiple Expand Modes, `crossfadeReveal` Motion)
+// ============================================================================
+
+/// Expansion policy for `accordion`.
+pub data AccordionMode {
+    AccordionSingle,
+    AccordionMultiple,
+} : Eq
+
+/// Single collapsible panel item inside an `accordion`.
+pub data AccordionItem {
+    accKey: String,
+    accTitle: String,
+    accSubtitle: String,
+    accIconSpec: Option IconSpec,
+    accDisabled: Bool,
+    accBody: () -> View / {Build, Env},
+    accTid: String,
+}
+
+/// Construct an `AccordionItem`.
+pub def accordionItem(
+    key: String,
+    title: String,
+    body: () -> View / {Build, Env}
+): AccordionItem = AccordionItem {
+    accKey: key,
+    accTitle: title,
+    accSubtitle: "",
+    accIconSpec: None,
+    accDisabled: false,
+    accBody: body,
+    accTid: "",
+}
+
+pub def accSubtitle(s: String): AccordionItem -> AccordionItem = it -> AccordionItem { ..it, accSubtitle: s }
+pub def accIcon(ic: IconSpec): AccordionItem -> AccordionItem = it -> AccordionItem { ..it, accIconSpec: Some(ic) }
+pub def accDisabled(flag: Bool): AccordionItem -> AccordionItem = it -> AccordionItem { ..it, accDisabled: flag }
+pub def accTestId(tid: String): AccordionItem -> AccordionItem = it -> AccordionItem { ..it, accTid: tid }
+
+/// Pure transition computing the next expanded key list under `AccordionSingle` or `AccordionMultiple`.
+pub def accordionNextExpanded(mode: AccordionMode, cur: List String, key: String): List String =
+    match mode {
+        AccordionSingle ->
+            if (stStrListContains(cur, key)) Nil
+            else [key],
+        AccordionMultiple ->
+            if (stStrListContains(cur, key)) stStrListRemove(cur, key)
+            else listAppend(cur, [key]),
+    }
+
+/// Pipeable builder spec for `accordion`.
+pub data AccordionSpec {
+    items: List AccordionItem,
+    expandedFn: () -> List String,
+    expandedSigOpt: Option (Signal (List String)),
+    onToggleFn: Option (String -> Void),
+    mode: AccordionMode,
+    bordered: Bool,
+    tid: String,
+}
+
+/// Construct an `accordion` bound to `expanded: Signal (List String)`.
+/// Honors subsequent `|> accordionSingle` / `|> accordionMultiple` / `|> accordionMode(...)` modifiers.
+pub def accordion(items: List AccordionItem, expanded: Signal (List String)): AccordionSpec =
+    AccordionSpec {
+        items: items,
+        expandedFn: () -> get(expanded),
+        expandedSigOpt: Some(expanded),
+        onToggleFn: None,
+        mode: AccordionMultiple,
+        bordered: true,
+        tid: "ui-accordion",
+    }
+
+/// Construct a controlled `accordion` with custom state handler.
+pub def accordionOn(
+    items: List AccordionItem,
+    expandedFn: () -> List String,
+    onToggle: String -> Void
+): AccordionSpec = AccordionSpec {
+    items: items,
+    expandedFn: expandedFn,
+    expandedSigOpt: None,
+    onToggleFn: Some(onToggle),
+    mode: AccordionMultiple,
+    bordered: true,
+    tid: "ui-accordion",
+}
+
+pub def accordionMode(m: AccordionMode): AccordionSpec -> AccordionSpec = sp -> AccordionSpec { ..sp, mode: m }
+pub def accordionSingle(sp: AccordionSpec): AccordionSpec = AccordionSpec { ..sp, mode: AccordionSingle }
+pub def accordionMultiple(sp: AccordionSpec): AccordionSpec = AccordionSpec { ..sp, mode: AccordionMultiple }
+pub def accordionBordered(flag: Bool): AccordionSpec -> AccordionSpec = sp -> AccordionSpec { ..sp, bordered: flag }
+pub def accordionTestId(tid: String): AccordionSpec -> AccordionSpec = sp -> AccordionSpec { ..sp, tid: tid }
+
+instance IntoView AccordionSpec {
+    def intoView(sp: AccordionSpec): View / {Build, Env} = {
+        let dispatchToggle = (key: String) -> match sp.onToggleFn {
+            Some(cb) -> cb(key),
+            None -> match sp.expandedSigOpt {
+                Some(sig) -> set(sig, accordionNextExpanded(sp.mode, peek(sig), key)),
+                None -> (),
+            },
+        };
+        let nItems = listLen(sp.items);
+        let panels = buildList(() -> {
+            let idx = cell 0;
+            for item in sp.items {
+                let i = @idx;
+                let k = item.accKey;
+                let dis = item.accDisabled;
+                let isExpFn = () -> stStrListContains((sp.expandedFn)(), k);
+                let isLast = i == nItems - 1;
+                let trigger0 = row([
+                    match item.accIconSpec {
+                        Some(ic) -> stIconDsl(ic, 15.0) |> ink(if (dis) T.inkSubtle else T.inkMuted),
+                        None -> empty(),
+                    },
+                    col([
+                        text(item.accTitle)
+                            |> fillW
+                            |> maxLines(1)
+                            |> size(T.fontMd)
+                            |> weight(500)
+                            |> ink(if (dis) T.inkSubtle else T.ink),
+                        if (strLen(item.accSubtitle) > 0)
+                            text(item.accSubtitle)
+                                |> fillW
+                                |> maxLines(1)
+                                |> size(T.fontXs)
+                                |> ink(T.inkSubtle)
+                        else empty(),
+                    ]) |> growW(1.0) |> minWidth(0.0) |> gap(1.0) |> alignStretch,
+                    row([
+                        when(isExpFn, () -> stIconDsl(iconChevronDown(), 14.5) |> ink(T.inkMuted)),
+                        when(() -> !(isExpFn()), () -> stIconDsl(iconChevronRight(), 14.5) |> ink(T.inkMuted)),
+                    ]) |> alignMid |> justifyMid,
+                ])
+                    |> fillW
+                    |> minHeight(42.0)
+                    |> padXY(12.0, 8.0)
+                    |> gap(10.0)
+                    |> alignMid
+                    |> hoverBg(tok(th -> if (dis) transparent() else th.colors.surfaceHover))
+                    |> focusVisibleRing
+                    |> opacity(if (dis) 0.55 else 1.0)
+                    |> cursor(if (dis) CursorNotAllowed else CursorPointer)
+                    |> onClick(() -> if (!dis) dispatchToggle(k))
+                    |> onKey((key, _sh, _cm) -> {
+                        if (!dis && (key == "Enter" || key == " ")) {
+                            dispatchToggle(k);
+                            true
+                        } else false
+                    })
+                    |> ariaLabel(item.accTitle)
+                    |> ariaRole("button")
+                    |> ariaExpanded(isExpFn);
+                let trigger1 = if (strLen(item.accTid) > 0) trigger0 |> testId(item.accTid + "-trigger")
+                    else trigger0 |> testId(sp.tid + "-trigger-" + k);
+                let trigger = withNode(trigger1, (n: TreeNode) -> setNodeFocusable(n, !dis));
+                let bodyPanel = crossfadeReveal(
+                    isExpFn,
+                    transitionSpec(easeOut(160.0), easeOut(120.0)),
+                    () -> empty(),
+                    () -> col([(item.accBody)()])
+                        |> fillW
+                        |> padTRBL(2.0, 12.0, 12.0, 12.0)
+                        |> alignStretch
+                        |> ariaRole("region")
+                ) |> fillW;
+                let itemWrap = col([trigger, bodyPanel])
+                    |> fillW
+                    |> alignStretch
+                    |> borderTRBL(0.0, 0.0, if (!isLast) 1.0 else 0.0, 0.0, T.lineSubtle);
+                emit(itemWrap);
+                idx <- i + 1
+            }
+        });
+        let root = col(panels) |> fillW |> alignStretch |> bg(T.surface) |> clip |> testId(sp.tid);
+        if (sp.bordered) root |> border(1.0, T.line) |> radius(T.radiusMd) else root
+    }
+}
+
+// ============================================================================
+// 2. Avatar & AvatarGroup (Verified `+N` Overflow Kernel)
+// ============================================================================
+
+/// Visual size preset for `avatar` and `avatarGroup`.
+pub data AvatarSize {
+    AvatarSm,
+    AvatarMd,
+    AvatarLg,
+} : Eq
+
+def avatarPx(sz: AvatarSize): Float = match sz {
+    AvatarSm -> 28.0,
+    AvatarMd -> 36.0,
+    AvatarLg -> 44.0,
+}
+
+def avatarFontPx(sz: AvatarSize): Float = match sz {
+    AvatarSm -> 11.0,
+    AvatarMd -> 13.0,
+    AvatarLg -> 15.5,
+}
+
+/// Verified overflow badge count for `avatarGroup` (`max(0, total - maxVisible)`).
+pub verified def avatarOverflowCount(total: Int, maxVisible: Int): Int
+    requires total >= 0 && maxVisible >= 0
+    ensures ov -> ov >= 0
+        && (total <= maxVisible ==> ov == 0)
+        && (total > maxVisible ==> ov == total - maxVisible)
+= if (total <= maxVisible) 0 else total - maxVisible
+
+/// Verified visible avatar count for `avatarGroup` (`min(total, maxVisible)`).
+pub verified def avatarVisibleCount(total: Int, maxVisible: Int): Int
+    requires total >= 0 && maxVisible >= 0
+    ensures vc -> vc >= 0 && vc <= total && vc <= maxVisible
+        && vc + avatarOverflowCount(total, maxVisible) == total
+= if (total <= maxVisible) total else maxVisible
+
+def asciiUpperChar(b: Int, raw: String, idx: Int): String = {
+    let u = if (b >= 97 && b <= 122) b - 32 else b;
+    if (u >= 65 && u <= 90) strSlice("ABCDEFGHIJKLMNOPQRSTUVWXYZ", u - 65, u - 64)
+    else strSlice(raw, idx, idx + 1)
+}
+
+/// Extract up to 2 initials from a display name (e.g. `"Ada Lovelace"` -> `"AL"`, `"Sidra"` -> `"S"`).
+pub def avatarExtractInitials(name: String): String = {
+    let n = strLen(name);
+    if (n == 0) "?"
+    else {
+        let first = cell "";
+        let second = cell "";
+        let inWord = cell false;
+        let i = cell 0;
+        while (@i < n && strLen(@second) == 0) {
+            let b = strByteAt(name, @i) & 255;
+            let isSpace = b == 32 || b == 9 || b == 45 || b == 95;
+            if (isSpace) {
+                inWord <- false
+            } else if (!(@inWord)) {
+                inWord <- true;
+                let ch = if (b < 128) asciiUpperChar(b, name, @i) else "?";
+                if (strLen(@first) == 0) {
+                    first <- ch
+                } else {
+                    second <- ch
+                }
+            };
+            i <- @i + 1
+        };
+        if (strLen(@first) == 0) "?" else @first + @second
+    }
+}
+
+/// Pipeable builder spec for `avatar`.
+pub data AvatarSpec {
+    label: String,
+    initialsOverride: String,
+    iconSpecOpt: Option IconSpec,
+    avSize: AvatarSize,
+    bgOverride: Option Color,
+    inkOverride: Option Color,
+    tid: String,
+}
+
+/// Construct an `avatar` deriving initials from `name`.
+pub def avatar(name: String): AvatarSpec = AvatarSpec {
+    label: name,
+    initialsOverride: "",
+    iconSpecOpt: None,
+    avSize: AvatarMd,
+    bgOverride: None,
+    inkOverride: None,
+    tid: "",
+}
+
+pub def avatarInitials(s: String): AvatarSpec -> AvatarSpec = sp -> AvatarSpec { ..sp, initialsOverride: s }
+pub def avatarIcon(ic: IconSpec): AvatarSpec -> AvatarSpec = sp -> AvatarSpec { ..sp, iconSpecOpt: Some(ic) }
+pub def avatarSize(sz: AvatarSize): AvatarSpec -> AvatarSpec = sp -> AvatarSpec { ..sp, avSize: sz }
+pub def avatarSm(sp: AvatarSpec): AvatarSpec = AvatarSpec { ..sp, avSize: AvatarSm }
+pub def avatarMd(sp: AvatarSpec): AvatarSpec = AvatarSpec { ..sp, avSize: AvatarMd }
+pub def avatarLg(sp: AvatarSpec): AvatarSpec = AvatarSpec { ..sp, avSize: AvatarLg }
+pub def avatarBg(c: Color): AvatarSpec -> AvatarSpec = sp -> AvatarSpec { ..sp, bgOverride: Some(c) }
+pub def avatarInk(c: Color): AvatarSpec -> AvatarSpec = sp -> AvatarSpec { ..sp, inkOverride: Some(c) }
+pub def avatarTestId(tid: String): AvatarSpec -> AvatarSpec = sp -> AvatarSpec { ..sp, tid: tid }
+
+instance IntoView AvatarSpec {
+    def intoView(sp: AvatarSpec): View / {Build, Env} = {
+        let px = avatarPx(sp.avSize);
+        let content = match sp.iconSpecOpt {
+            Some(ic) -> stIconDsl(ic, px * 0.5) |> ink(tok(th -> match sp.inkOverride { Some(c) -> c, None -> th.colors.inkMuted })),
+            None -> {
+                let txt = if (strLen(sp.initialsOverride) > 0) sp.initialsOverride else avatarExtractInitials(sp.label);
+                text(txt)
+                    |> maxLines(1)
+                    |> size(avatarFontPx(sp.avSize))
+                    |> weight(600)
+                    |> ink(tok(th -> match sp.inkOverride { Some(c) -> c, None -> th.colors.ink }))
+            },
+        };
+        let v0 = row([content])
+            |> width(px)
+            |> height(px)
+            |> alignMid
+            |> justifyMid
+            |> bg(tok(th -> match sp.bgOverride { Some(c) -> c, None -> th.colors.surfaceAlt }))
+            |> border(1.0, T.line)
+            |> radius(px * 0.5)
+            |> clip
+            |> ariaLabel(if (strLen(sp.label) > 0) sp.label else "Avatar");
+        if (strLen(sp.tid) > 0) v0 |> testId(sp.tid) else v0
+    }
+}
+
+/// Pipeable builder spec for `avatarGroup`.
+pub data AvatarGroupSpec {
+    items: List AvatarSpec,
+    maxVisible: Int,
+    groupSize: AvatarSize,
+    itemGap: Float,
+    tid: String,
+}
+
+/// Construct an `avatarGroup` capping visible avatars to `maxVisible` with a verified `+N` overflow badge.
+pub def avatarGroup(items: List AvatarSpec): AvatarGroupSpec = AvatarGroupSpec {
+    items: items,
+    maxVisible: 4,
+    groupSize: AvatarMd,
+    itemGap: 4.0,
+    tid: "ui-avatargroup",
+}
+
+pub def avatarGroupMax(n: Int): AvatarGroupSpec -> AvatarGroupSpec =
+    sp -> AvatarGroupSpec { ..sp, maxVisible: if (n < 0) 0 else n }
+
+pub def avatarGroupSize(sz: AvatarSize): AvatarGroupSpec -> AvatarGroupSpec =
+    sp -> AvatarGroupSpec { ..sp, groupSize: sz }
+
+pub def avatarGroupGap(g: Float): AvatarGroupSpec -> AvatarGroupSpec =
+    sp -> AvatarGroupSpec { ..sp, itemGap: maxFloat(0.0, g) }
+
+pub def avatarGroupTestId(tid: String): AvatarGroupSpec -> AvatarGroupSpec =
+    sp -> AvatarGroupSpec { ..sp, tid: tid }
+
+instance IntoView AvatarGroupSpec {
+    def intoView(sp: AvatarGroupSpec): View / {Build, Env} = {
+        let total = listLen(sp.items);
+        let vis = avatarVisibleCount(total, sp.maxVisible);
+        let ov = avatarOverflowCount(total, sp.maxVisible);
+        let px = avatarPx(sp.groupSize);
+        let nodes = buildList(() -> {
+            let i = cell 0;
+            for av in sp.items {
+                if (@i < vis) {
+                    let avSized = AvatarSpec { ..av, avSize: sp.groupSize };
+                    emit(intoView(avSized) |> border(2.0, T.surface))
+                };
+                i <- @i + 1
+            };
+            if (ov > 0) {
+                emit(
+                    row([
+                        text("+" + intToStr(ov))
+                            |> maxLines(1)
+                            |> size(avatarFontPx(sp.groupSize) - 0.5)
+                            |> weight(600)
+                            |> tabularNums
+                            |> ink(T.inkMuted),
+                    ])
+                        |> width(px)
+                        |> height(px)
+                        |> alignMid
+                        |> justifyMid
+                        |> bg(T.surfaceSubtle)
+                        |> border(2.0, T.surface)
+                        |> radius(px * 0.5)
+                        |> ariaLabel(intToStr(ov) + " more")
+                        |> testId(sp.tid + "-overflow")
+                )
+            }
+        });
+        row(nodes) |> gap(sp.itemGap) |> alignMid |> testId(sp.tid)
+    }
+}
+
+// ============================================================================
+// 3. Tag / Chip (Tone, Closable `×`, Selectable)
+// ============================================================================
+
+/// Semantic tone for `tag` / `chip`.
+pub data TagTone {
+    TagNeutral,
+    TagAccent,
+    TagSuccess,
+    TagWarning,
+    TagDanger,
+} : Eq
+
+/// Pipeable builder spec for `tag` / `chip`.
+pub data TagSpec {
+    labelFn: () -> String,
+    tone: TagTone,
+    iconSpecOpt: Option IconSpec,
+    onCloseOpt: Option (() -> Void),
+    selectedFn: Option (() -> Bool),
+    onClickOpt: Option (() -> Void),
+    disabledFn: () -> Bool,
+    tid: String,
+}
+
+/// Construct a flat `tag` (`chip` alias also exported).
+pub def tag(label: String): TagSpec = TagSpec {
+    labelFn: () -> label,
+    tone: TagNeutral,
+    iconSpecOpt: None,
+    onCloseOpt: None,
+    selectedFn: None,
+    onClickOpt: None,
+    disabledFn: () -> false,
+    tid: "",
+}
+
+/// Alias constructor matching `Chip` terminology.
+pub def chip(label: String): TagSpec = tag(label)
+
+pub def tagTone(t: TagTone): TagSpec -> TagSpec = sp -> TagSpec { ..sp, tone: t }
+pub def tagAccent(sp: TagSpec): TagSpec = TagSpec { ..sp, tone: TagAccent }
+pub def tagSuccess(sp: TagSpec): TagSpec = TagSpec { ..sp, tone: TagSuccess }
+pub def tagWarning(sp: TagSpec): TagSpec = TagSpec { ..sp, tone: TagWarning }
+pub def tagDanger(sp: TagSpec): TagSpec = TagSpec { ..sp, tone: TagDanger }
+pub def tagIcon(ic: IconSpec): TagSpec -> TagSpec = sp -> TagSpec { ..sp, iconSpecOpt: Some(ic) }
+pub def tagClosable(onClose: () -> Void): TagSpec -> TagSpec = sp -> TagSpec { ..sp, onCloseOpt: Some(onClose) }
+pub def tagSelected(flag: () -> Bool): TagSpec -> TagSpec = sp -> TagSpec { ..sp, selectedFn: Some(flag) }
+pub def tagOnClick(cb: () -> Void): TagSpec -> TagSpec = sp -> TagSpec { ..sp, onClickOpt: Some(cb) }
+pub def tagDisabled(flag: () -> Bool): TagSpec -> TagSpec = sp -> TagSpec { ..sp, disabledFn: flag }
+pub def tagTestId(tid: String): TagSpec -> TagSpec = sp -> TagSpec { ..sp, tid: tid }
+
+instance IntoView TagSpec {
+    def intoView(sp: TagSpec): View / {Build, Env} = {
+        let isSel = () -> match sp.selectedFn { Some(f) -> f(), None -> false };
+        let fgTok = tok(th ->
+            if (isSel()) th.colors.accent
+            else match sp.tone {
+                TagNeutral -> th.colors.inkMuted,
+                TagAccent -> th.colors.accent,
+                TagSuccess -> th.colors.success,
+                TagWarning -> th.surfaces.warning,
+                TagDanger -> th.colors.danger,
+            }
+        );
+        let bgTok = tok(th ->
+            if (isSel()) th.colors.accentSoft
+            else match sp.tone {
+                TagNeutral -> th.colors.surfaceAlt,
+                TagAccent -> th.colors.accentSoft,
+                TagSuccess -> th.surfaces.successSoft,
+                TagWarning -> th.surfaces.warningSoft,
+                TagDanger -> th.surfaces.dangerSoft,
+            }
+        );
+        let bdTok = tok(th ->
+            if (isSel()) th.colors.accent
+            else match sp.tone {
+                TagNeutral -> th.colors.border,
+                TagAccent -> th.colors.accent,
+                TagSuccess -> th.colors.success,
+                TagWarning -> th.surfaces.warning,
+                TagDanger -> th.surfaces.dangerBorder,
+            }
+        );
+        let clickable = match sp.onClickOpt { Some(_) -> true, None -> false };
+        let hasClose = match sp.onCloseOpt { Some(_) -> true, None -> false };
+        let leadIc = match sp.iconSpecOpt {
+            Some(ic) -> stIconDsl(ic, 12.0) |> ink(fgTok),
+            None -> empty(),
+        };
+        let closeBtn = match sp.onCloseOpt {
+            Some(cb) -> {
+                let b0 = row([stIconDsl(iconClose(), 10.5) |> ink(fgTok)])
+                    |> width(16.0)
+                    |> height(16.0)
+                    |> alignMid
+                    |> justifyMid
+                    |> radius(T.radiusSm)
+                    |> hoverBg(T.surfaceActive)
+                    |> cursor(() -> if ((sp.disabledFn)()) CursorNotAllowed else CursorPointer)
+                    |> ariaLabel("Remove " + (sp.labelFn)())
+                    |> onClick(() -> if (!((sp.disabledFn)())) cb());
+                if (strLen(sp.tid) > 0) b0 |> testId(sp.tid + "-close") else b0
+            },
+            None -> empty(),
+        };
+        let r0 = row([
+            leadIc,
+            text(sp.labelFn) |> maxLines(1) |> size(T.fontXs) |> weight(500) |> ink(fgTok),
+            closeBtn,
+        ])
+            |> height(24.0)
+            |> padTRBL(0.0, if (hasClose) 4.0 else 8.0, 0.0, 8.0)
+            |> gap(4.0)
+            |> alignMid
+            |> bg(bgTok)
+            |> border(1.0, bdTok)
+            |> radius(T.radiusSm)
+            |> opacity(() -> if ((sp.disabledFn)()) 0.5 else 1.0);
+        let r1 = if (clickable) {
+            r0
+                |> focusVisibleRing
+                |> cursor(() -> if ((sp.disabledFn)()) CursorNotAllowed else CursorPointer)
+                |> onClick(() -> if (!((sp.disabledFn)())) match sp.onClickOpt { Some(cb) -> cb(), None -> () })
+        } else r0;
+        let r2 = match sp.selectedFn {
+            Some(_) -> r1 |> ariaSelected(isSel),
+            None -> r1,
+        };
+        if (strLen(sp.tid) > 0) r2 |> testId(sp.tid) else r2
+    }
+}
+
+// ============================================================================
+// 4. Breadcrumb (Separator & Verified Long-Trail Collapse)
+// ============================================================================
+
+/// Single segment in a `breadcrumb` trail.
+pub data BreadcrumbItem {
+    bcLabel: String,
+    bcIconSpec: Option IconSpec,
+    bcOnPress: Option (() -> Void),
+    bcTid: String,
+}
+
+/// Construct a clickable breadcrumb segment.
+pub def breadcrumbItem(label: String, onPress: () -> Void): BreadcrumbItem = BreadcrumbItem {
+    bcLabel: label,
+    bcIconSpec: None,
+    bcOnPress: Some(onPress),
+    bcTid: "",
+}
+
+/// Construct the terminal (current page) breadcrumb segment.
+pub def breadcrumbCurrent(label: String): BreadcrumbItem = BreadcrumbItem {
+    bcLabel: label,
+    bcIconSpec: None,
+    bcOnPress: None,
+    bcTid: "",
+}
+
+pub def bcIcon(ic: IconSpec): BreadcrumbItem -> BreadcrumbItem = it -> BreadcrumbItem { ..it, bcIconSpec: Some(ic) }
+pub def bcTestId(tid: String): BreadcrumbItem -> BreadcrumbItem = it -> BreadcrumbItem { ..it, bcTid: tid }
+
+/// Whether a breadcrumb trail of length `total` should collapse under `maxVisible`.
+pub verified def breadcrumbShouldCollapse(total: Int, maxVisible: Int): Bool
+    requires total >= 0 && maxVisible >= 2
+    ensures ok -> (ok <==> total > maxVisible)
+= total > maxVisible
+
+/// Start index of the visible tail after the collapsed ellipsis (preserves item `0` + last `maxVisible - 1` items).
+pub verified def breadcrumbTailStart(total: Int, maxVisible: Int): Int
+    requires total >= 0 && maxVisible >= 2 && total > maxVisible
+    ensures s -> s >= 1 && s < total && (total - s == maxVisible - 1)
+= total - (maxVisible - 1)
+
+/// Pipeable builder spec for `breadcrumb`.
+pub data BreadcrumbSpec {
+    items: List BreadcrumbItem,
+    separator: String,
+    maxVisible: Int,
+    tid: String,
+}
+
+/// Construct a flat `breadcrumb` navigation bar.
+pub def breadcrumb(items: List BreadcrumbItem): BreadcrumbSpec = BreadcrumbSpec {
+    items: items,
+    separator: "/",
+    maxVisible: 0,
+    tid: "ui-breadcrumb",
+}
+
+pub def breadcrumbSeparator(sep: String): BreadcrumbSpec -> BreadcrumbSpec =
+    sp -> BreadcrumbSpec { ..sp, separator: sep }
+
+pub def breadcrumbMaxVisible(n: Int): BreadcrumbSpec -> BreadcrumbSpec =
+    sp -> BreadcrumbSpec { ..sp, maxVisible: if (n < 2 && n > 0) 2 else if (n < 0) 0 else n }
+
+pub def breadcrumbTestId(tid: String): BreadcrumbSpec -> BreadcrumbSpec =
+    sp -> BreadcrumbSpec { ..sp, tid: tid }
+
+instance IntoView BreadcrumbSpec {
+    def intoView(sp: BreadcrumbSpec): View / {Build, Env} = {
+        let total = listLen(sp.items);
+        let collapse = sp.maxVisible >= 2 && breadcrumbShouldCollapse(total, sp.maxVisible);
+        let tailStart = if (collapse) breadcrumbTailStart(total, sp.maxVisible) else 0;
+        let nodes = buildList(() -> {
+            let emitted = cell 0;
+            let emitSep = () -> {
+                if (@emitted > 0) {
+                    emit(
+                        text(sp.separator)
+                            |> size(T.fontSm)
+                            |> ink(T.inkSubtle)
+                    )
+                }
+            };
+            let emitItem = (it: BreadcrumbItem, isLast: Bool, idx: Int) -> {
+                emitSep();
+                let ic = match it.bcIconSpec {
+                    Some(spec) -> stIconDsl(spec, 13.0) |> ink(if (isLast) T.ink else T.inkMuted),
+                    None -> empty(),
+                };
+                let clickable = !isLast && match it.bcOnPress { Some(_) -> true, None -> false };
+                let seg0 = row([
+                    ic,
+                    text(it.bcLabel)
+                        |> maxLines(1)
+                        |> size(T.fontSm)
+                        |> weight(if (isLast) 600 else 450)
+                        |> ink(if (isLast) T.ink else T.inkMuted),
+                ])
+                    |> height(24.0)
+                    |> padXY(4.0, 0.0)
+                    |> gap(4.0)
+                    |> alignMid
+                    |> radius(T.radiusSm);
+                let seg1 = if (clickable) {
+                    seg0
+                        |> hoverBg(T.surfaceHover)
+                        |> focusVisibleRing
+                        |> cursor(CursorPointer)
+                        |> onClick(() -> match it.bcOnPress { Some(cb) -> cb(), None -> () })
+                } else seg0;
+                let seg2 = if (strLen(it.bcTid) > 0) seg1 |> testId(it.bcTid)
+                    else seg1 |> testId(sp.tid + "-item-" + intToStr(idx));
+                emit(if (clickable) withNode(seg2, (n: TreeNode) -> setNodeFocusable(n, true)) else seg2);
+                emitted <- @emitted + 1
+            };
+            if (collapse && total > 0) {
+                match listNth(sp.items, 0) {
+                    Some(first) -> emitItem(first, false, 0),
+                    None -> (),
+                };
+                emitSep();
+                emit(
+                    text("…")
+                        |> size(T.fontSm)
+                        |> ink(T.inkSubtle)
+                        |> padXY(4.0, 0.0)
+                        |> testId(sp.tid + "-ellipsis")
+                );
+                emitted <- @emitted + 1;
+                let i = cell tailStart;
+                while (@i < total) {
+                    match listNth(sp.items, @i) {
+                        Some(it) -> emitItem(it, @i == total - 1, @i),
+                        None -> (),
+                    };
+                    i <- @i + 1
+                }
+            } else {
+                let i = cell 0;
+                for it in sp.items {
+                    emitItem(it, @i == total - 1, @i);
+                    i <- @i + 1
+                }
+            }
+        });
+        row(nodes)
+            |> gap(2.0)
+            |> alignMid
+            |> ariaRole("navigation")
+            |> ariaLabel("Breadcrumb")
+            |> testId(sp.tid)
+    }
+}
+
+// ============================================================================
+// 5. Pagination (Spec-First Verified Page Clamp & Ellipsis Window Kernels)
+// ============================================================================
+
+/// Display token inside a `pagination` control bar.
+pub data PaginationItem {
+    PageNum(Int),
+    PageEllipsis,
+} : Eq
+
+/// Total pages needed for `totalItems` at `pageSize` (always `>= 1`, overflow-free for all 64-bit positive inputs).
+pub verified def pageTotalFromItems(totalItems: Int, pageSize: Int): Int
+    requires totalItems >= 0 && pageSize >= 1
+    ensures tp -> tp >= 1
+        && (totalItems == 0 ==> tp == 1)
+        && (totalItems > 0 ==> tp == ((totalItems - 1) / pageSize) + 1)
+= if (totalItems == 0) 1 else ((totalItems - 1) / pageSize) + 1
+
+/// Clamp a requested page number strictly into `[1, totalPages]`.
+pub verified def pageClamp(page: Int, totalPages: Int): Int
+    requires totalPages >= 1
+    ensures r -> r >= 1 && r <= totalPages
+        && (page < 1 ==> r == 1)
+        && (page > totalPages ==> r == totalPages)
+        && (page >= 1 && page <= totalPages ==> r == page)
+= if (page < 1) 1
+  else if (page > totalPages) totalPages
+  else page
+
+/// Verified inclusive start of the sibling page window around `cur` (overflow-free).
+pub verified def pageWindowStart(cur: Int, totalPages: Int, siblingCount: Int): Int
+    requires totalPages >= 1 && siblingCount >= 0 && cur >= 1 && cur <= totalPages
+    ensures s -> s >= 1 && s <= cur && s <= totalPages
+= if (siblingCount >= cur - 1) 1 else cur - siblingCount
+
+/// Verified inclusive end of the sibling page window around `cur` (overflow-free).
+pub verified def pageWindowEnd(cur: Int, totalPages: Int, siblingCount: Int): Int
+    requires totalPages >= 1 && siblingCount >= 0 && cur >= 1 && cur <= totalPages
+    ensures e -> e >= cur && e <= totalPages && e >= pageWindowStart(cur, totalPages, siblingCount)
+= if (siblingCount >= totalPages - cur) totalPages else cur + siblingCount
+
+/// Whether `[start, end]` forms a valid page sub-range inside `[1, totalPages]`.
+pub verified def pageRangeValid(start: Int, end: Int, totalPages: Int): Bool
+    requires totalPages >= 1
+    ensures ok -> (ok <==> (start >= 1 && start <= end && end <= totalPages))
+= start >= 1 && start <= end && end <= totalPages
+
+/// Build the visible page list including edge pages `1`/`totalPages`, sibling window, and ellipses.
+/// Single-page gaps (`1 _ 3`) render the missing page (`1 2 3`) directly instead of a redundant ellipsis.
+pub def paginationBuildItems(curRaw: Int, totalRaw: Int, siblingRaw: Int): List PaginationItem = {
+    let total = if (totalRaw < 1) 1 else totalRaw;
+    let cur = pageClamp(curRaw, total);
+    let sib = if (siblingRaw < 0) 0 else siblingRaw;
+    let out: Vec PaginationItem = vecNew();
+    if (total <= 1) {
+        vecPush(out, PageNum(1));
+        vecToList(out)
+    } else {
+        let winStart = pageWindowStart(cur, total, sib);
+        let winEnd = pageWindowEnd(cur, total, sib);
+        let lo = if (winStart <= 3) 1 else winStart;
+        let hi = if (winEnd >= total - 2) total else winEnd;
+        if (lo > 1) {
+            vecPush(out, PageNum(1));
+            vecPush(out, PageEllipsis)
+        };
+        let p = cell lo;
+        while (@p <= hi) {
+            vecPush(out, PageNum(@p));
+            p <- @p + 1
+        };
+        if (hi < total) {
+            vecPush(out, PageEllipsis);
+            vecPush(out, PageNum(total))
+        };
+        vecToList(out)
+    }
+}
+
+/// Pipeable builder spec for `pagination`.
+pub data PaginationSpec {
+    pageFn: () -> Int,
+    totalFn: () -> Int,
+    onChangeFn: Int -> Void,
+    siblings: Int,
+    tid: String,
+}
+
+/// Construct a `pagination` control bound to `curPage: Signal Int`.
+pub def pagination(curPage: Signal Int, totalPages: Int): PaginationSpec =
+    paginationOn(() -> get(curPage), () -> if (totalPages < 1) 1 else totalPages, p -> {
+        let _ = setEq(curPage, p);
+        ()
+    })
+
+/// Construct a controlled `pagination` control with reactive total pages.
+pub def paginationOn(
+    pageFn: () -> Int,
+    totalFn: () -> Int,
+    onChange: Int -> Void
+): PaginationSpec = PaginationSpec {
+    pageFn: pageFn,
+    totalFn: totalFn,
+    onChangeFn: onChange,
+    siblings: 1,
+    tid: "ui-pagination",
+}
+
+pub def paginationSiblings(n: Int): PaginationSpec -> PaginationSpec =
+    sp -> PaginationSpec { ..sp, siblings: if (n < 0) 0 else n }
+
+pub def paginationTestId(tid: String): PaginationSpec -> PaginationSpec =
+    sp -> PaginationSpec { ..sp, tid: tid }
+
+instance IntoView PaginationSpec {
+    def intoView(sp: PaginationSpec): View / {Build, Env} = {
+        let stateKeyFn = () -> {
+            let t = maxInt1((sp.totalFn)());
+            let c = pageClamp((sp.pageFn)(), t);
+            (c, t)
+        };
+        let renderBar = (pair: (Int, Int)) -> {
+            let (cur, total) = pair;
+            let hasPrev = cur > 1;
+            let hasNext = cur < total;
+            let prevBtn = row([
+                stIconDsl(iconChevronLeft(), 14.0) |> ink(if (hasPrev) T.ink else T.inkSubtle),
+            ])
+                |> width(30.0)
+                |> height(30.0)
+                |> alignMid
+                |> justifyMid
+                |> bg(T.surface)
+                |> border(1.0, T.line)
+                |> radius(T.radiusSm)
+                |> hoverBg(if (hasPrev) T.surfaceHover else T.surface)
+                |> focusVisibleRing
+                |> opacity(if (hasPrev) 1.0 else 0.45)
+                |> cursor(if (hasPrev) CursorPointer else CursorNotAllowed)
+                |> ariaLabel("Previous page")
+                |> onClick(() -> if (hasPrev) (sp.onChangeFn)(pageClamp(cur - 1, total)))
+                |> testId(sp.tid + "-prev");
+            let nextBtn = row([
+                stIconDsl(iconChevronRight(), 14.0) |> ink(if (hasNext) T.ink else T.inkSubtle),
+            ])
+                |> width(30.0)
+                |> height(30.0)
+                |> alignMid
+                |> justifyMid
+                |> bg(T.surface)
+                |> border(1.0, T.line)
+                |> radius(T.radiusSm)
+                |> hoverBg(if (hasNext) T.surfaceHover else T.surface)
+                |> focusVisibleRing
+                |> opacity(if (hasNext) 1.0 else 0.45)
+                |> cursor(if (hasNext) CursorPointer else CursorNotAllowed)
+                |> ariaLabel("Next page")
+                |> onClick(() -> if (hasNext) (sp.onChangeFn)(pageClamp(cur + 1, total)))
+                |> testId(sp.tid + "-next");
+            let items = paginationBuildItems(cur, total, sp.siblings);
+            let midNodes = buildList(() -> {
+                let ei = cell 0;
+                for it in items {
+                    match it {
+                        PageEllipsis -> emit(
+                            row([
+                                text("…") |> size(T.fontSm) |> ink(T.inkSubtle),
+                            ])
+                                |> width(26.0)
+                                |> height(30.0)
+                                |> alignMid
+                                |> justifyMid
+                                |> testId(sp.tid + "-ellipsis-" + intToStr(@ei))
+                        ),
+                        PageNum(p) -> {
+                            let isCur = p == cur;
+                            let btn0 = row([
+                                text(intToStr(p))
+                                    |> size(T.fontSm)
+                                    |> weight(if (isCur) 600 else 450)
+                                    |> tabularNums
+                                    |> ink(if (isCur) T.primaryInk else T.ink),
+                            ])
+                                |> minWidth(30.0)
+                                |> height(30.0)
+                                |> padXY(8.0, 0.0)
+                                |> alignMid
+                                |> justifyMid
+                                |> bg(if (isCur) T.primary else T.surface)
+                                |> hoverBg(if (isCur) T.primaryHover else T.surfaceHover)
+                                |> border(1.0, if (isCur) T.primary else T.line)
+                                |> focusVisibleRing
+                                |> radius(T.radiusSm)
+                                |> cursor(CursorPointer)
+                                |> ariaLabel("Page " + intToStr(p))
+                                |> ariaSelected(() -> isCur)
+                                |> onClick(() -> (sp.onChangeFn)(pageClamp(p, total)))
+                                |> testId(sp.tid + "-page-" + intToStr(p));
+                            emit(withNode(btn0, (n: TreeNode) -> setNodeFocusable(n, true)))
+                        },
+                    };
+                    ei <- @ei + 1
+                }
+            });
+            let prevF = withNode(prevBtn, (n: TreeNode) -> setNodeFocusable(n, hasPrev));
+            let nextF = withNode(nextBtn, (n: TreeNode) -> setNodeFocusable(n, hasNext));
+            let allNodes = listAppend([prevF], listAppend(midNodes, [nextF]));
+            row(allNodes) |> gap(4.0) |> alignMid
+        };
+        switchView(stateKeyFn, renderBar)
+            |> ariaRole("navigation")
+            |> ariaLabel("Pagination")
+            |> testId(sp.tid)
+    }
+}
+
+def maxInt1(x: Int): Int = if (x < 1) 1 else x
