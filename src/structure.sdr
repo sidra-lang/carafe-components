@@ -14,7 +14,7 @@ use std.list.{listLen, listNth, listAppend}
 use std.vec.{Vec, vecNew, vecPush, vecToList}
 use std.str.intToStr
 use carafe.geom.{CursorPointer, CursorNotAllowed, maxFloat}
-use carafe.color.{Color, transparent}
+use carafe.color.{Color, transparent, withAlpha}
 use carafe.anim.easeOut
 use carafe.reactive.Env
 use carafe.signal.{Signal, signal, get, set, peek, setEq, (:=)}
@@ -530,12 +530,12 @@ instance IntoView TagSpec {
             }
         );
         let bdTok = tok(th ->
-            if (isSel()) th.colors.accent
+            if (isSel()) withAlpha(th.colors.accent, 140)
             else match sp.tone {
                 TagNeutral -> th.colors.border,
-                TagAccent -> th.colors.accent,
-                TagSuccess -> th.colors.success,
-                TagWarning -> th.surfaces.warning,
+                TagAccent -> withAlpha(th.colors.accent, 52),
+                TagSuccess -> withAlpha(th.colors.success, 52),
+                TagWarning -> withAlpha(th.surfaces.warning, 56),
                 TagDanger -> th.surfaces.dangerBorder,
             }
         );

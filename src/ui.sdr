@@ -15,7 +15,7 @@ use carafe.geom.{
     EnterKeyHint, EnterKeyDefault, EnterKeyEnter, EnterKeySearch,
     edgesZero, edgesAll, edgesTRBL, maxFloat, minFloat, clampFloat
 }
-use carafe.color.{Color, transparent}
+use carafe.color.{Color, transparent, withAlpha}
 use carafe.reactive.Env
 use carafe.signal.{
     Signal, Live, signal, get, set, setEq, update, peek, bindLive, withOwner, (:=), (~=)
@@ -230,8 +230,8 @@ def btnFontOf(th: Theme, sz: ControlSize): Float = match sz {
 
 def btnPadXOf(sz: ControlSize): Float = match sz {
     SizeSm -> 10.0,
-    SizeMd -> 14.0,
-    SizeLg -> 18.0,
+    SizeMd -> 12.0,
+    SizeLg -> 16.0,
 }
 
 def btnIconPxOf(sz: ControlSize): Float = match sz {
@@ -255,22 +255,22 @@ def btnFgOf(th: Theme, v: BtnVariant): Color = match v {
 
 def btnBgOf(th: Theme, v: BtnVariant): Color = match v {
     BtnPrimary -> th.surfaces.primary,
-    BtnSubtle -> th.colors.surfaceAlt,
+    BtnSubtle -> th.colors.surface,
     BtnGhost -> transparent(),
-    BtnDanger -> th.colors.danger,
+    BtnDanger -> th.surfaces.dangerSoft,
 }
 
 def btnHoverOf(th: Theme, v: BtnVariant): Color = match v {
     BtnPrimary -> th.surfaces.primaryHover,
-    BtnSubtle -> th.colors.surfaceHover,
-    BtnGhost -> th.colors.surfaceHover,
+    BtnSubtle -> th.colors.surfaceAlt,
+    BtnGhost -> th.colors.surfaceAlt,
     BtnDanger -> th.surfaces.dangerHover,
 }
 
 def btnActiveOf(th: Theme, v: BtnVariant): Color = match v {
     BtnPrimary -> th.surfaces.primaryActive,
-    BtnSubtle -> th.colors.surfaceActive,
-    BtnGhost -> th.colors.surfaceActive,
+    BtnSubtle -> th.colors.surfaceHover,
+    BtnGhost -> th.colors.surfaceHover,
     BtnDanger -> th.surfaces.dangerActive,
 }
 
@@ -278,7 +278,7 @@ def btnBorderOf(th: Theme, v: BtnVariant): Color = match v {
     BtnPrimary -> th.surfaces.primary,
     BtnSubtle -> th.colors.border,
     BtnGhost -> transparent(),
-    BtnDanger -> th.colors.danger,
+    BtnDanger -> th.surfaces.dangerBorder,
 }
 
 def loadingDots(): View / {Build, Env} =
@@ -452,14 +452,14 @@ instance AriaTarget ButtonSpec {
 
 instance IntoView ButtonSpec {
     def intoView(sp: ButtonSpec): View / {Build, Env} = {
-        let fgTok = tok(th -> btnFgOf(th, sp.variant));
-        let bgTok = tok(th -> btnBgOf(th, sp.variant));
+        let fgTok = tok(th -> if (sp.disabledFn()) th.colors.inkSubtle else btnFgOf(th, sp.variant));
+        let bgTok = tok(th -> if (sp.disabledFn()) (match sp.variant { BtnGhost -> transparent(), _ -> th.colors.surfaceAlt }) else btnBgOf(th, sp.variant));
         let borderWTok = tok(th -> match sp.variant { BtnGhost -> 0.0, _ -> th.style.buttonBorderWidth });
-        let borderTok = tok(th -> btnBorderOf(th, sp.variant));
+        let borderTok = tok(th -> if (sp.disabledFn()) (match sp.variant { BtnGhost -> transparent(), _ -> th.surfaces.borderSubtle }) else btnBorderOf(th, sp.variant));
         let hTok = tok(th -> btnHOf(th, sp.ctrlSize));
         let fsTok = tok(th -> btnFontOf(th, sp.ctrlSize));
         let radTok = tok(th -> btnRadiusOf(th, sp.ctrlSize));
-        let wgt = match sp.variant { BtnPrimary -> 600, BtnDanger -> 600, _ -> 500 };
+        let wgt = 500;
         let ps = pressable(sp.onPressFn, pst ->
             row([
                 when(sp.loadingFn, () -> loadingDots()),
@@ -475,12 +475,12 @@ instance IntoView ButtonSpec {
                 |> alignMid
                 |> justifyMid
                 |> bg(bgTok)
-                |> hoverBg(tok(th -> if (pst.isInteractive()) btnHoverOf(th, sp.variant) else btnBgOf(th, sp.variant)))
-                |> activeBg(tok(th -> if (pst.isInteractive()) btnActiveOf(th, sp.variant) else btnBgOf(th, sp.variant)))
+                |> hoverBg(tok(th -> if (pst.isInteractive()) btnHoverOf(th, sp.variant) else (if (sp.disabledFn()) (match sp.variant { BtnGhost -> transparent(), _ -> th.colors.surfaceAlt }) else btnBgOf(th, sp.variant))))
+                |> activeBg(tok(th -> if (pst.isInteractive()) btnActiveOf(th, sp.variant) else (if (sp.disabledFn()) (match sp.variant { BtnGhost -> transparent(), _ -> th.colors.surfaceAlt }) else btnBgOf(th, sp.variant))))
                 |> border(borderWTok, borderTok)
                 |> focusBorder(T.focusBorder)
                 |> radius(radTok)
-                |> dimAlphaOpacity(() -> if (sp.disabledFn()) 0.46 else if (sp.loadingFn()) 0.78 else 1.0)
+                |> dimAlphaOpacity(() -> if (sp.loadingFn()) 0.78 else 1.0)
         ) |> disabled(sp.disabledFn) |> loading(sp.loadingFn) |> ariaLabelOf(sp.ariaLbl);
         intoView(ps)
     }
@@ -1170,13 +1170,13 @@ instance IntoView BadgeSpec {
         });
         let bTok = tok(th -> match sp.tone {
             BadgeNeutral -> th.colors.border,
-            BadgeAccent -> th.colors.accent,
-            BadgeSuccess -> th.colors.success,
+            BadgeAccent -> withAlpha(th.colors.accent, 52),
+            BadgeSuccess -> withAlpha(th.colors.success, 52),
             BadgeDanger -> th.surfaces.dangerBorder,
         });
         row([text(sp.labelFn) |> maxLines(1) |> size(T.fontXs) |> weight(500) |> ink(fgTok)])
-            |> padXY(8.0, 3.0) |> alignMid
-            |> bg(bgTok) |> border(1.0, bTok) |> radius(T.radiusSm)
+            |> padXY(8.0, 2.0) |> alignMid
+            |> bg(bgTok) |> border(1.0, bTok) |> radius(T.radiusPill)
     }
 }
 
