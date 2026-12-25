@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  verify:
+    name: Check, Verify, Test & WasmGC Build (linux-x86_64)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Clang & Z3 toolchain
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/azure*.list
+          sudo apt-get update
+          sudo apt-get install -y clang xz-utils z3
+
+      - name: Resolve Sidra compiler commit
+        id: sidra-rev
+        run: |
+          SHA="$(git ls-remote https://github.com/sidra-lang/sidra.sdr.git refs/heads/main | awk '{print $1}')"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Sidra toolchain
+        id: cache-sidra
+        uses: actions/cache@v4
+        with:
+          path: ~/.sidra
+          key: sidra-carafe-components-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sidra-rev.outputs.sha }}
+
+      - name: Build Sidra toolchain (on cache miss)
+        if: steps.cache-sidra.outputs.cache-hit != 'true'
+        run: |
+          SRC="$(mktemp -d)"
+          git init "$SRC"
+          git -C "$SRC" fetch --depth 1 https://github.com/sidra-lang/sidra.sdr.git "${{ steps.sidra-rev.outputs.sha }}"
+          git -C "$SRC" checkout --detach FETCH_HEAD
+          make -C "$SRC" runtime stage1 stage2
+          mkdir -p "$HOME/.sidra/bin" "$HOME/.sidra/lib"
+          cp "$SRC/build/sidra2" "$HOME/.sidra/bin/sidra"
+          cp "$SRC/build/libsidra_runtime.a" "$HOME/.sidra/lib/libsidra_runtime.a"
+          rm -rf "$SRC"
+
+      - name: Add Sidra to PATH
+        run: echo "$HOME/.sidra/bin" >> "$GITHUB_PATH"
+
+      - name: Typecheck, Z3 verify, docs, headless tests & WasmGC build
+        run: |
+          sidra check
+          sidra verify --timeout 15000
+          sidra doc carafe_components >/dev/null
+          sidra test
+          mkdir -p build
+          sidra build --target wasm-gc -o build/carafe_components.wasm
+          test -s build/carafe_components.wasm

@@ -1,0 +1,74 @@
+// Carafe Components Umbrella Module (`carafe_components`):
+// Re-exports the standalone pure-Sidra L6 component layer:
+// theme tokens, vector icons, pipeable UI kit, generic forms, Markdown, and GPU charts.
+
+pub use carafe_components.icon.{
+    IconSpec, iconPath, iconFilled, iconFillStroke, withStrokeWidth, withViewBox,
+    icon, iconSize, strokeWidth,
+    iconChevronLeft, iconChevronRight, iconChevronUp, iconChevronDown, iconChevronsUpDown,
+    iconArrowLeft, iconArrowRight, iconArrowUp, iconArrowDown, iconArrowUpRight, iconExternalLink,
+    iconPlus, iconMinus, iconClose, iconCheck, iconSearch, iconFilter, iconMenu,
+    iconMoreHorizontal, iconMoreVertical, iconRefresh, iconSend, iconStop, iconPlay, iconPause,
+    iconCopy, iconEdit, iconTrash, iconPaperclip, iconFile, iconFolder, iconDownload, iconUpload,
+    iconImage, iconLink, iconCode, iconTerminal,
+    iconSettings, iconBell, iconClock, iconSun, iconMoon, iconMessage, iconSparkles,
+    iconInfo, iconAlertCircle, iconCheckCircle, iconSidebar, iconArchive, iconPin
+}
+pub use carafe_components.theme.{
+    Theme, ThemeColors, ThemeSurfaces, ThemeFloating, ThemeMetrics, ThemeTypography, ThemeMotion, ThemeStyle,
+    themeLight, themeDark, defaultThemeLight, defaultThemeDark, themeFor, themeFrom, themeMetricsFor, themeTypographyFromMetrics, defaultThemeMotion, defaultThemeStyle,
+    theme, themeSignal, setDarkTheme,
+    ThemeScale, ScaleCompact, ScaleTouch,
+    TabStyle, TabUnderline, TabPill, TabBoxed,
+    RowStyle, RowHairline, RowNone, RowInset,
+    FieldStyle, FieldPlain, FieldSubtle, FieldOutlined, FieldUnderline,
+    withThemeScale, withTabStyle, withRowStyle, withFieldStyle, withButtonBorder, withFloating, withThemeColors, withThemeMetrics, withThemeTypography, withThemeMotion,
+    themeEnvKey, themeScale, themeScaleSignal, setThemeScale,
+    provideTheme, provideThemeOverride, provideThemeEnv, withTheme, useTheme, useThemeEnv, peekTheme,
+    Token, tok, readToken, peekToken, mapToken,
+    DomainToken, domainTok, readDomainToken, peekDomainToken,
+    ThemeTokens, T
+}
+pub use carafe_components.markdown.{
+    MdAlign, AlignLeft, AlignCenter, AlignRight,
+    MdCalloutKind, CalloutKind, CalloutNote, CalloutTip, CalloutImportant, CalloutWarning, CalloutCaution,
+    MdListItem, ListItem,
+    MdInline, Inline, Text, Code, Math, Emphasis, Strong, Strike, Link, Image, SoftBreak, HardBreak,
+    MdBlock, Block, Heading, Paragraph, Rule, Quote, Callout, ListBlock, Table, CodeBlock, Custom,
+    MdDocument, Document,
+    MdOptions, Options, defaultOptions, commonMarkOptions,
+    withTables, withStrikethrough, withTaskLists, withCallouts, withDisplayMath, withMaxDepth, withCustomFence,
+    MdMargins, defaultMdMargins, MdHeadingScale, defaultMdHeadingScale, MdTableStyle, defaultMdTableStyle, collapseMargin,
+    MdStyle, defaultMdStyle, mdStyleForTheme, useMdStyleMemo,
+    MdHooks, defaultMdHooks, withCustomBlock, withCodeBlock, withLinkResolver, withLinkClick, withInlineCodeFg, withInlineMath,
+    inlinesToSpans, inlinesToSpansWith, inlinesToSpansWithHooks, parseMarkdown, parseMarkdownWith, parseMarkdownInline, hasInlineMarkdown,
+    renderCodeBlock, renderMarkdown, renderMarkdownBlocks, markdownViewWith, markdownView,
+    markdownToHtml, markdownToHtmlWith, markdownToPlainText
+}
+pub use carafe_components.chart.{
+    ChartTone, ToneAuto, ToneBlue, ToneGreen, ToneAmber, TonePurple, ToneRed, ToneOrange, ToneMuted,
+    ChartSeries, ChartItem, ScatterPoint, ScatterSeries, chartToneColor,
+    sparkline, barChart, hbarChart, lineChart, areaChart, donutChart, scatterChart
+}
+pub use carafe_components.form.{Choice, Form, FormVal, tabs, choicePicker, form, choiceTag, choiceNames, hmrChoice}
+pub use carafe_components.ui.{
+    IntoView, intoView, VariantTarget, SizeTarget, DisableTarget, LoadingTarget, AriaTarget,
+    primary, subtle, ghost, danger, sm, md, lg, disabled, disabledVal, loading, loadingVal, ariaLabelOf,
+    BtnVariant, BtnPrimary, BtnSubtle, BtnGhost, BtnDanger,
+    ControlSize, SizeSm, SizeMd, SizeLg,
+    PressState, PressSpec, pressable, minHit,
+    ButtonSpec, button, buttonDyn, btnIcon,
+    IconBtnSpec, iconButton, iconButtonDyn, iconActive,
+    TextFieldSpec, textField, textFieldDyn, searchField,
+    multiline, autoGrow, fieldStyle, fieldMono, fieldSubmitOnEnter, fieldEnterKeyHint, fieldOnSubmit, fieldFocus, clearable, onClear, leadingIcon, fieldInputTestId, fieldClearTestId, fieldMinH, fieldMaxH,
+    ListRowSpec, listRow, listRowDyn, subtitle, subtitleDyn, metaText, metaTextDyn, rowBadge, rowBadgeDyn, leading, trailing, rowDivider, rowSelected, rowPress,
+    TabItem, tabItem, tabItemDyn, tabItemCount, tabItemWith, TabRenderState, headlessTabs, headlessTabsOn,
+    SegmentedTabsSpec, segmentedTabs, segmentedTabsOn, tabStyle,
+    section, sectionDyn,
+    EmptyStateSpec, emptyState, emptyStateDyn, emptySubtitle, emptySubtitleDyn, emptyIcon, emptyAction,
+    BadgeTone, BadgeNeutral, BadgeAccent, BadgeSuccess, BadgeDanger,
+    BadgeSpec, badge, badgeAccent, badgeSuccess, badgeDanger,
+    AsyncState, AsyncLoading, AsyncError, AsyncEmpty, AsyncReady, asyncListState, asyncSwitch, asyncSwitchLive, asyncView,
+    disclosure, heading, mutedText, selectableText, divider, card,
+    checkbox, toggle, stepperInt, stepperFloat, segmented, splitPane
+}

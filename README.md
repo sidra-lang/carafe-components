@@ -1,0 +1,42 @@
+# carafe-components
+
+Standalone pure-Sidra L6 component library extracted from [`sidra-lang/carafe`](https://github.com/sidra-lang/carafe).
+
+Provides the theme token system, optical-stroke vector icons, pipeable modern UI kit, generic derived forms, flat Markdown renderer, and native GPU DisplayList charts — with zero host FFI and zero L3/CPS promotion (`effect-l3 = "deny"`).
+
+## Modules
+
+| Module | Purpose |
+| --- | --- |
+| `carafe_components.theme` | Unified `Theme`, Light/Dark presets, `ThemeScale`, `T.*` `Token` lenses, `DomainToken`, `Env`-scoped overrides |
+| `carafe_components.icon` | 1.5px optical-stroke vector icons (`OP_ICON`), reactive size/stroke/ink, 50 built-in 24×24 icons |
+| `carafe_components.ui` | Pipeable modern UI controls (`button`, `iconButton`, `textField`, `searchField`, `listRow`, `segmentedTabs`, `section`, `disclosure`, `emptyState`, `badge`, `asyncView`, `checkbox`, `toggle`, `stepperInt`, `stepperFloat`, `segmented`, `splitPane`, `card`, `heading`, `mutedText`, `selectableText`, `divider`, `pressable`) |
+| `carafe_components.form` | Zero-macro `std.generic` auto-derived `Choice` (`tabs`, `choicePicker`, `hmrChoice`) and two-way `Form` |
+| `carafe_components.markdown` | Flat minimalist Markdown renderer backed by `sidra-lang/markdown.sdr`, `Env`-derived `MdStyle`, `MdHooks`, math & custom block/fence slots |
+| `carafe_components.chart` | Pure GPU DisplayList charts (`sparkline`, `barChart`, `hbarChart`, `lineChart`, `areaChart`, `donutChart`, `scatterChart`) with hover crosshair & tooltip |
+
+## Usage
+
+Add `carafe_components` to `sidra.toml`:
+
+```toml
+[deps]
+carafe_components = { git = "github.com/sidra-lang/carafe-components", rev = "<SHA>" }
+```
+
+Import from the umbrella module or individual submodules:
+
+```sidra
+use carafe_components.{T, button, primary, sm, iconPlus, markdownView}
+use carafe_components.theme.{defaultThemeLight, provideThemeEnv}
+use carafe_components.chart.{barChart, ChartSeries, ToneGreen}
+```
+
+## Verification
+
+```sh
+MACOSX_DEPLOYMENT_TARGET=14.0 sidra check
+MACOSX_DEPLOYMENT_TARGET=14.0 sidra verify --timeout 15000
+MACOSX_DEPLOYMENT_TARGET=14.0 sidra test
+MACOSX_DEPLOYMENT_TARGET=14.0 sidra build --target wasm-gc -o build/carafe_components.wasm
+```

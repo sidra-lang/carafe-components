@@ -1,0 +1,1064 @@
+// Comprehensive headless test & contract suite for `carafe_components` (`sidra test`).
+// Covers all L6 modules:
+//   - `carafe_components.theme`: unified Theme, Light/Dark, ThemeScale, T.* Token lenses, DomainToken, Env isolation
+//   - `carafe_components.icon`: 1.5px optical-stroke vector icons (`OP_ICON`), reactive size/stroke/ink, overlay isolation
+//   - `carafe_components.ui`: pipeable modern Kit controls, disclosure crossfadeReveal, disabled/inert/Tab skip, minHit
+//   - `carafe_components.form`: zero-macro Generic `Choice` (tabs/choicePicker/choiceTag/choiceNames/hmrChoice) & two-way `Form`
+//   - `carafe_components.markdown`: AST/parser re-exports, flat minimalist renderer, lists/tasks/callouts/tables/math/hooks/Env
+//   - `carafe_components.chart`: GPU DisplayList charts (sparkline, bar, hbar, line, area, donut, scatter), hover tooltip
+
+use std.control.{(|>)}
+use std.list.{listAny}
+use std.option.{Option, Some, None}
+use std.str.{intToStr, strContains}
+use std.vec.{vecLen, vecGet}
+
+use carafe.geom.{Rect, absFloat, EnterKeySend}
+use carafe.color.{Color, rgb, hex, transparent, colorR, colorG, colorB}
+use carafe.reactive.{Env, reactorEnvFrame, withEnvFrameInReactor, envKeyNew, provideEnvInReactor}
+use carafe.signal.{Signal, signal, get, peek, effect, ownerNew, withOwner, disposeOwner, compatReactor, signalSubCount, (:=)}
+use carafe.anim.{linear}
+use carafe.text.{
+    TextSpan, SpanPlain, SpanBold, SpanItalic, SpanBoldItalic, SpanStrike, SpanCode, SpanLink,
+    spanPlain, spanItalic
+}
+use carafe.paint.{painterFinish, opQuad, opText, opLine, opImage, opIcon, opLayerMeta, opLayerDef, iconFlagStroke, iconFlagFill, frameVisualHash}
+use carafe.tree.{
+    TreeNode, nodeAlive, nodeBg, nodeBorders, nodeChildCount, nodeEditState, nodeGen,
+    nodeHasRichText, nodeHasText, nodeIdOf, nodeLayoutRect, nodePad, nodeRadius,
+    nodeTag, nodeTextColor, nodeEnsureOwner, treeClearChildren, treeFocusedId, treeGet, treeNodes
+}
+use carafe.dsl.{Build, runBuildViewAndAttach}
+use carafe.view.{
+    View, scrollController, scrollToY, scrollOffsetY, focusController, bindFocus, focusInput, focusInputEnd,
+    inputIsComposing, inputSelection,
+    col, row, emptyBox, scrollBox, text, switchView, withNode,
+    fill, fillW, width, height, minWidth, pad, padXY, gap, alignMid, alignStretch, bindScroll,
+    bg, radius, size, ink, layer, selectable, presentOverlay, testId
+}
+use carafe.app.{runtimeDispose, runtimeBlur}
+use carafe.tester.{
+    testerNew, testerNewDsl, testerStep, testerFrame, testerFindTag, testerBounds, testerAriaLabel,
+    testerClickTag, testerMoveTo, testerKey, testerType, testerImePreedit, testerImeCommit, testerImeSetSelection,
+    testerAdvanceMs, testerSettleAnims, testerClipboard, testerScrollFaults, testerHasDrawnText,
+    testerImageCount, testerActiveLayerCount, testerBaseRepaintCount
+}
+use carafe.hmr.{hmrReset, hmrSaveSnapshot, hmrLoadSnapshot}
+
+use carafe_components.theme.{
+    Theme, ThemeScale, ScaleCompact, ScaleTouch,
+    TabStyle, TabUnderline, TabPill, TabBoxed,
+    RowStyle, RowHairline, RowNone, RowInset,
+    FieldStyle, FieldPlain, FieldSubtle, FieldOutlined, FieldUnderline,
+    defaultThemeLight, defaultThemeDark, themeFor, themeFrom, themeMetricsFor,
+    theme, setDarkTheme, themeScale, setThemeScale,
+    withThemeScale, withTabStyle, withRowStyle, withFieldStyle, withButtonBorder, withFloating,
+    provideTheme, provideThemeEnv, withTheme, domainTok, T
+}
+use carafe_components.icon.{
+    IconSpec, iconPath, iconFilled, iconFillStroke, withStrokeWidth, withViewBox,
+    icon, iconSize, strokeWidth,
+    iconChevronLeft, iconChevronRight, iconChevronUp, iconChevronDown, iconChevronsUpDown,
+    iconArrowLeft, iconArrowRight, iconArrowUp, iconArrowDown, iconArrowUpRight, iconExternalLink,
+    iconPlus, iconMinus, iconClose, iconCheck, iconSearch, iconFilter, iconMenu,
+    iconMoreHorizontal, iconMoreVertical, iconRefresh, iconSend, iconStop, iconPlay, iconPause,
+    iconCopy, iconEdit, iconTrash, iconPaperclip, iconFile, iconFolder, iconDownload, iconUpload,
+    iconImage, iconLink, iconCode, iconTerminal,
+    iconSettings, iconBell, iconClock, iconSun, iconMoon, iconMessage, iconSparkles,
+    iconInfo, iconAlertCircle, iconCheckCircle, iconSidebar, iconArchive, iconPin
+}
+use carafe_components.ui.{
+    AsyncState, AsyncLoading, AsyncError, AsyncEmpty, AsyncReady, asyncListState,
+    intoView, primary, subtle, ghost, danger, sm, md, lg, disabled, disabledVal, loading, loadingVal, ariaLabelOf,
+    button, buttonDyn, iconButton, iconButtonDyn, textField, searchField,
+    multiline, autoGrow, fieldStyle, fieldMono, fieldSubmitOnEnter, fieldEnterKeyHint, fieldOnSubmit,
+    fieldFocus, fieldMaxH, fieldInputTestId, fieldClearTestId,
+    listRow, subtitle, metaText, rowBadge, leading, trailing, rowDivider, rowSelected, rowPress,
+    TabItem, tabItemWith, segmentedTabs, headlessTabs, tabStyle,
+    section, disclosure, emptyState, emptySubtitle, badge, badgeSuccess, badgeDanger, badgeAccent,
+    asyncView, checkbox, toggle, stepperInt, stepperFloat, segmented, splitPane,
+    heading, mutedText, selectableText, divider, card, pressable, minHit
+}
+use carafe_components.form.{Choice, Form, tabs, choicePicker, form, choiceTag, choiceNames, hmrChoice}
+use carafe_components.markdown.{
+    AlignLeft, AlignCenter, AlignRight,
+    CalloutTip, Heading, Paragraph, Rule, Quote, Callout, ListBlock, Table, CodeBlock, Custom,
+    defaultOptions, withDisplayMath, withCustomFence,
+    defaultMdStyle, defaultMdHooks, withCustomBlock, withInlineCodeFg, withInlineMath, withLinkClick,
+    inlinesPlainText, parseMarkdown, parseMarkdownWith, parseMarkdownInline, hasInlineMarkdown,
+    markdownView, markdownViewWith, markdownToHtmlWith, markdownToPlainText
+}
+use carafe_components.chart.{
+    ChartTone, ToneAuto, ToneBlue, ToneGreen, ToneAmber, TonePurple, ToneRed, ToneOrange, ToneMuted,
+    ChartSeries, ChartItem, ScatterPoint, ScatterSeries, chartToneColor,
+    sparkline, barChart, hbarChart, lineChart, areaChart, donutChart, scatterChart
+}
+
+// ============================================================================
+// Shared Test Types & Helpers
+// ============================================================================
+
+data DemoTab {
+    Overview,
+    Controls,
+    Settings,
+} : Eq, Choice
+
+data Accent {
+    Cobalt,
+    Emerald,
+    Amber,
+} : Eq, Form
+
+data Prefs {
+    darkMode: Bool,
+    fontSize: Float,
+    title: String,
+    accent: Accent,
+} : Eq, Form
+
+data DomainPaletteSample {
+    dotActive: Color,
+    tagBg: Color,
+} : Eq
+
+def mountDslTest(build: () -> View / {Build, Env}): View = {
+    let slot = emptyBox() |> fillW;
+    let _ = withNode(slot, (n: TreeNode) -> {
+        let own = nodeEnsureOwner(n);
+        match carafe.view.currentBuildTree() {
+            Some(t) -> {
+                let r = compatReactor();
+                let _ = withEnvFrameInReactor(r, reactorEnvFrame(r), () ->
+                    runBuildViewAndAttach(t, slot.id, own, false, false, build)
+                );
+                ()
+            },
+            None -> (),
+        }
+    });
+    slot
+}
+
+// ============================================================================
+// 1. Generic Choice & Form Tests
+// ============================================================================
+
+def testGenericTabsAndForm(): Void = {
+    assert(choiceTag(Overview) == "Overview");
+    assert(choiceTag(Settings) == "Settings");
+    assert(choiceNames(Overview) == ["Overview", "Controls", "Settings"]);
+
+    let activeTab = signal(Overview);
+    let prefs = signal(Prefs {
+        darkMode: false,
+        fontSize: 14.0,
+        title: "Carafe",
+        accent: Cobalt,
+    });
+
+    let t = testerNew(640.0, 480.0, () -> {
+        let _ = col(() -> {
+            let _ = mountDslTest(() -> tabs(activeTab));
+            let _ = switchView(activeTab, tab -> match tab {
+                Overview -> {
+                    let _ = text("OVERVIEW_PAGE");
+                    ()
+                },
+                Controls -> {
+                    let _ = text("CONTROLS_PAGE");
+                    ()
+                },
+                Settings -> {
+                    let _ = mountDslTest(() -> form(prefs));
+                    ()
+                },
+            }) |> fill;
+            ()
+        }) |> fill |> pad(16.0) |> gap(12.0);
+        ()
+    });
+
+    assert(testerHasDrawnText(t, "OVERVIEW_PAGE"));
+    assert(testerClickTag(t, "tab:Settings"));
+    assert(get(activeTab) == Settings);
+    assert(testerHasDrawnText(t, "darkMode"));
+    assert(testerHasDrawnText(t, "fontSize"));
+    assert(testerHasDrawnText(t, "accent"));
+    assert(testerHasDrawnText(t, "Emerald"));
+
+    assert(testerClickTag(t, "form:darkMode"));
+    assert((get(prefs)).darkMode == true);
+
+    // Choice picker & HMR round-trip
+    hmrReset();
+    let pickSig = hmrChoice("demo.tab", Controls);
+    assert(get(pickSig) == Controls);
+    pickSig := Settings;
+    let snap = hmrSaveSnapshot();
+    hmrReset();
+    assert(hmrLoadSnapshot(snap));
+    let restored = hmrChoice("demo.tab", Overview);
+    assert(get(restored) == Settings);
+
+    let pickT = testerNewDsl(400.0, 120.0, () -> choicePicker(activeTab));
+    let _ = testerStep(pickT);
+    assert(testerHasDrawnText(pickT, "Overview"));
+    printLn("[PASS] carafe_components.form (Generic Choice tabs, choicePicker, choiceTag/choiceNames, hmrChoice, two-way Form)")
+}
+
+// ============================================================================
+// 2. Vector Icon Tests
+// ============================================================================
+
+def testVectorIcons(): Void = {
+    let customFilled = iconFilled("M12 4L20 20H4Z");
+    let customFillStroke = withStrokeWidth(withViewBox(iconFillStroke("M12 4L20 20H4Z"), 20.0), 2.0);
+    assert(customFillStroke.viewBox == 20.0);
+    assert(customFillStroke.strokeWidth == 2.0);
+    assert(customFilled.flags == iconFlagFill());
+
+    let expanded = signal(false);
+    let accentTint = signal(hex(0x1D4ED8));
+    let icSize = signal(16.0);
+    let scCtrl = scrollController();
+    let t = testerNew(640.0, 420.0, () -> {
+        let _ = scrollBox(() -> {
+            let _ = row(() -> {
+                let _ = icon(() -> if (get(expanded)) iconChevronDown() else iconChevronRight())
+                    |> iconSize(icSize)
+                    |> strokeWidth(1.75)
+                    |> ink(accentTint)
+                    |> testId("dyn-icon");
+                let _ = icon(iconSearch()) |> testId("theme-icon");
+                let _ = icon(customFilled) |> iconSize(18.0) |> testId("filled-icon");
+                ()
+            }) |> fillW |> height(44.0) |> padXY(12.0, 6.0) |> gap(8.0) |> alignMid;
+            let k = cell 0;
+            while (@k < 18) {
+                let idx = @k;
+                let _ = row(() -> {
+                    let _ = icon(iconClock()) |> iconSize(14.0);
+                    let _ = text("Row " + intToStr(idx)) |> size(13.0);
+                    ()
+                }) |> fillW |> height(36.0) |> padXY(12.0, 4.0) |> gap(8.0) |> alignMid;
+                k <- idx + 1
+            }
+        }) |> bindScroll(scCtrl) |> fill;
+        ()
+    });
+    let _ = testerStep(t);
+    let fb0 = testerFrame(t);
+    let h0 = frameVisualHash(fb0);
+
+    let iconCount = cell 0;
+    let sawCustomStroke = cell false;
+    let sawFilledFlag = cell false;
+    let sawChevronRight = cell false;
+    let oi = cell 0;
+    let fi = cell 0;
+    let ii = cell 0;
+    while (@oi < fb0.opCount) {
+        let op = arrayGet(fb0.ops, @oi);
+        if (op == opQuad()) { fi <- @fi + 22 }
+        else if (op == opText()) { fi <- @fi + 12; ii <- @ii + 3 }
+        else if (op == opLine()) { fi <- @fi + 13 }
+        else if (op == opImage()) { fi <- @fi + 14; ii <- @ii + 1 }
+        else if (op == opIcon()) {
+            iconCount <- @iconCount + 1;
+            let sw = f32ToFloat(arrayGet(fb0.f32s, @fi + 3));
+            let sid = i32ToInt(arrayGet(fb0.i32s, @ii));
+            let fl = i32ToInt(arrayGet(fb0.i32s, @ii + 1));
+            if (absFloat(sw - 1.75) < 0.01) { sawCustomStroke <- true };
+            if (fl == iconFlagFill()) { sawFilledFlag <- true };
+            if (arrayGet(fb0.strs, sid) == (iconChevronRight()).path) { sawChevronRight <- true };
+            fi <- @fi + 13;
+            ii <- @ii + 2
+        } else if (op == opLayerMeta()) { ii <- @ii + 4 }
+        else if (op == opLayerDef()) { fi <- @fi + 20; ii <- @ii + 6 };
+        oi <- @oi + 1
+    };
+    assert(@iconCount >= 3);
+    assert(@sawCustomStroke);
+    assert(@sawFilledFlag);
+    assert(@sawChevronRight);
+
+    expanded := true;
+    assert(testerStep(t));
+    let fb1 = testerFrame(t);
+    assert(frameVisualHash(fb1) != h0);
+
+    icSize := 20.0;
+    assert(testerStep(t));
+    let r20 = testerBounds(t, "dyn-icon");
+    assert(absFloat(r20.w - 20.0) < 0.1 && absFloat(r20.h - 20.0) < 0.1);
+
+    scrollToY(scCtrl, 72.0);
+    assert(testerStep(t));
+    assert(scrollOffsetY(scCtrl) > 70.0);
+
+    // Overlay compositor-layer isolation
+    let showOv = signal(false);
+    let ovIconSz = signal(14.0);
+    let tOv = testerNew(390.0, 640.0, () -> {
+        let _ = col(() -> {
+            let _ = text("Base page content") |> size(14.0);
+            ()
+        }) |> fill;
+        let _ = presentOverlay(showOv, () -> showOv := false, linear(0.0), linear(0.0), _p -> {
+            let _ = row(() -> {
+                let _ = icon(iconChevronLeft()) |> iconSize(ovIconSz) |> testId("ov-icon");
+                let _ = text("Overlay header") |> size(14.0);
+                ()
+            }) |> fillW |> height(44.0) |> padXY(12.0, 8.0) |> gap(8.0) |> alignMid;
+            ()
+        });
+        ()
+    });
+    let _ = testerStep(tOv);
+    let baseBeforeOv = testerBaseRepaintCount(tOv);
+    showOv := true;
+    assert(testerStep(tOv));
+    assert(testerBaseRepaintCount(tOv) == baseBeforeOv);
+    ovIconSz := 18.0;
+    assert(testerStep(tOv));
+    assert(testerBaseRepaintCount(tOv) == baseBeforeOv);
+    let rOv = testerBounds(tOv, "ov-icon");
+    assert(absFloat(rOv.w - 18.0) < 0.1 && absFloat(rOv.h - 18.0) < 0.1);
+
+    // Built-in 1.5px icon library sanity
+    let lib = [
+        iconChevronLeft(), iconChevronRight(), iconChevronUp(), iconChevronDown(), iconChevronsUpDown(),
+        iconArrowLeft(), iconArrowRight(), iconArrowUp(), iconArrowDown(), iconArrowUpRight(), iconExternalLink(),
+        iconPlus(), iconMinus(), iconClose(), iconCheck(), iconSearch(), iconFilter(), iconMenu(),
+        iconMoreHorizontal(), iconMoreVertical(), iconRefresh(), iconSend(), iconStop(), iconPlay(), iconPause(),
+        iconCopy(), iconEdit(), iconTrash(), iconPaperclip(), iconFile(), iconFolder(), iconDownload(), iconUpload(),
+        iconImage(), iconLink(), iconCode(), iconTerminal(),
+        iconSettings(), iconBell(), iconClock(), iconSun(), iconMoon(), iconMessage(), iconSparkles(),
+        iconInfo(), iconAlertCircle(), iconCheckCircle(), iconSidebar(), iconArchive(), iconPin()
+    ];
+    let cur = cell lib;
+    while (match @cur { Nil -> false, _ -> true }) {
+        match @cur {
+            Cons(ic, rest) -> {
+                assert(strLen(ic.path) > 4);
+                assert(ic.viewBox == 24.0);
+                assert(ic.strokeWidth == 1.5);
+                assert(ic.flags == iconFlagStroke());
+                cur <- rest
+            },
+            Nil -> (),
+        }
+    };
+    printLn("[PASS] carafe_components.icon (OP_ICON stream, reactive size/stroke/ink, overlay isolation, 50 built-in icons)")
+}
+
+// ============================================================================
+// 3. Markdown Parser, Flat Renderer, Hooks & Math Tests
+// ============================================================================
+
+def testMarkdownParserAndRenderer(): Void = {
+    let hasSpan = (spans: List TextSpan, pred: TextSpan -> Bool) -> {
+        let cur = cell spans;
+        let ok = cell false;
+        while (match @cur { Nil -> false, _ -> !(@ok) }) {
+            match @cur {
+                Cons(sp, r) -> {
+                    if (pred(sp)) { ok <- true };
+                    cur <- r
+                },
+                Nil -> (),
+            }
+        };
+        @ok
+    };
+
+    assert(hasInlineMarkdown("**bold**"));
+    assert(!hasInlineMarkdown("plain text"));
+    let sp = parseMarkdownInline("**bold** *ital* _under_ ***both*** ~~gone~~ `code` my_var_name 这是_斜体_ \\*lit\\* [Site](https://example.com) <https://auto.dev>");
+    assert(hasSpan(sp, (s: TextSpan) -> s.text == "bold" && s.style == SpanBold));
+    assert(hasSpan(sp, (s: TextSpan) -> s.text == "ital" && s.style == SpanItalic));
+    assert(hasSpan(sp, (s: TextSpan) -> s.text == "under" && s.style == SpanItalic));
+    assert(hasSpan(sp, (s: TextSpan) -> s.text == "both" && s.style == SpanBoldItalic));
+    assert(hasSpan(sp, (s: TextSpan) -> s.text == "gone" && s.style == SpanStrike));
+    assert(hasSpan(sp, (s: TextSpan) -> s.text == "code" && s.style == SpanCode));
+    assert(hasSpan(sp, (s: TextSpan) -> strContains(s.text, "my_var_name") && s.style == SpanPlain));
+    assert(hasSpan(sp, (s: TextSpan) -> s.text == "斜体" && s.style == SpanItalic));
+    assert(hasSpan(sp, (s: TextSpan) -> strContains(s.text, "*lit*") && s.style == SpanPlain));
+    assert(hasSpan(sp, (s: TextSpan) -> s.text == "Site" && s.style == SpanLink("https://example.com")));
+    assert(hasSpan(sp, (s: TextSpan) -> s.text == "https://auto.dev" && s.style == SpanLink("https://auto.dev")));
+
+    let plainOut = markdownToPlainText("# Hello **world**\n\n- One\n- Two");
+    assert(strContains(plainOut, "Hello world"));
+
+    let sampleMd = "# Title\n\nIntro paragraph.\n\n- Alpha **item**\n  - Nested child\n    1. Deep one\n    2. Deep two\n- Beta item\n\n3. Third start\n4. Fourth\n\n- [ ] Todo task\n- [x] Done task\n\n> [!TIP] Pro Tip\n> Use flat borders.\n\n> Plain quote\n\n---\n\n| Col A | Col B | Col C |\n| :--- | :---: | ---: |\n| a | b | c |\n\n```rust\nfn main() {}\n```";
+    let blocks = parseMarkdown(sampleMd);
+    let sawHeading = cell false;
+    let sawOlStart3 = cell false;
+    let sawCalloutTip = cell false;
+    let sawQuote = cell false;
+    let sawRule = cell false;
+    let sawTable = cell false;
+    let sawCode = cell false;
+    let cur = cell blocks;
+    while (match @cur { Nil -> false, _ -> true }) {
+        match @cur {
+            Cons(blk, r) -> {
+                cur <- r;
+                match blk {
+                    Heading { level: 1, inlines: _ } -> sawHeading <- true,
+                    ListBlock { ordered: true, start: 3, items: _ } -> sawOlStart3 <- true,
+                    Callout { kind: CalloutTip, title: "Pro Tip", blocks: _ } -> sawCalloutTip <- true,
+                    Quote(_) -> sawQuote <- true,
+                    Rule -> sawRule <- true,
+                    Table { headers: _, aligns, rows: _ } -> {
+                        assert(aligns == [AlignLeft, AlignCenter, AlignRight]);
+                        sawTable <- true
+                    },
+                    CodeBlock { info: _, lang: "rust", code: "fn main() {}" } -> sawCode <- true,
+                    _ -> (),
+                }
+            },
+            Nil -> (),
+        }
+    };
+    assert(@sawHeading && @sawOlStart3 && @sawCalloutTip && @sawQuote && @sawRule && @sawTable && @sawCode);
+
+    // Custom parse options + display/inline math + currency safety
+    let opts = defaultOptions() |> withDisplayMath(true);
+    let blockMathCalls: Cell (List String) = cell Nil;
+    let inlineMathCalls: Cell (List String) = cell Nil;
+    let hooks = defaultMdHooks()
+        |> withCustomBlock((kind: String, payload: String) -> {
+            if (kind == "math") {
+                blockMathCalls <- Cons(payload, @blockMathCalls);
+                let _ = text("BLOCK:" + payload) |> testId("test-display-math");
+                true
+            } else false
+        })
+        |> withInlineMath((expr: String) -> {
+            inlineMathCalls <- Cons(expr, @inlineMathCalls);
+            [spanItalic(expr)]
+        });
+    let mathMd = "Price $28k stays literal.\n\n- Check ($$N=1600$$)\n\n| Algo | Cost |\n|---|---|\n| Sort | $$O(N^2)$$ |\n\n$$\nE = mc^2\n$$";
+    let mt = testerNew(640.0, 480.0, () -> {
+        let _ = markdownViewWith(mathMd, () -> defaultMdStyle(theme()), opts, hooks) |> fillW;
+        ()
+    });
+    let _ = testerStep(mt);
+    assert(@blockMathCalls == ["E = mc^2"]);
+    assert(listAny(@inlineMathCalls, (s: String) -> s == "N=1600"));
+    assert(listAny(@inlineMathCalls, (s: String) -> s == "O(N^2)"));
+    assert(testerHasDrawnText(mt, "Price $28k stays literal."));
+    let htmlOut = markdownToHtmlWith(mathMd, opts);
+    assert(strContains(htmlOut, "<span class=\"math-inline\">N=1600</span>"));
+    assert(strContains(htmlOut, "<span class=\"math-inline\">O(N^2)</span>"));
+    assert(strContains(htmlOut, "$28k"));
+    runtimeDispose(mt.rt);
+
+    // Custom inline code color + soft link underline
+    let codeFgVal = hex(0x7C3FA0);
+    let mdCodeFgT = testerNew(360.0, 120.0, () -> {
+        let fgHooks = defaultMdHooks() |> withInlineCodeFg(() -> codeFgVal);
+        let _ = markdownViewWith("Check `carafe.js` and [link](https://example.com)", () -> defaultMdStyle(theme()), defaultOptions(), fgHooks) |> testId("md-codefg");
+        ()
+    });
+    let _ = testerStep(mdCodeFgT);
+    let fbCode = painterFinish(mdCodeFgT.rt.painter);
+    let foundCustomCodeInk = cell false;
+    let foundSoftLinkUl = cell false;
+    let cOi = cell 0;
+    let cFi = cell 0;
+    let cIi = cell 0;
+    let cR = intToFloat(colorR(codeFgVal)) / 255.0;
+    let cG = intToFloat(colorG(codeFgVal)) / 255.0;
+    let cB = intToFloat(colorB(codeFgVal)) / 255.0;
+    while (@cOi < fbCode.opCount) {
+        let op = arrayGet(fbCode.ops, @cOi);
+        if (op == opQuad()) { cFi <- @cFi + 22 }
+        else if (op == opText()) {
+            let sid = i32ToInt(arrayGet(fbCode.i32s, @cIi + 0));
+            let s = arrayGet(fbCode.strs, sid);
+            if (s == "carafe.js") {
+                let tr = f32ToFloat(arrayGet(fbCode.f32s, @cFi + 4));
+                let tg = f32ToFloat(arrayGet(fbCode.f32s, @cFi + 5));
+                let tb = f32ToFloat(arrayGet(fbCode.f32s, @cFi + 6));
+                if (absFloat(tr - cR) < 0.02 && absFloat(tg - cG) < 0.02 && absFloat(tb - cB) < 0.02) {
+                    foundCustomCodeInk <- true
+                }
+            };
+            cFi <- @cFi + 12; cIi <- @cIi + 3
+        } else if (op == opLine()) {
+            let la = f32ToFloat(arrayGet(fbCode.f32s, @cFi + 8));
+            if (la > 0.30 && la < 0.55) { foundSoftLinkUl <- true };
+            cFi <- @cFi + 13
+        } else if (op == opImage()) { cFi <- @cFi + 14; cIi <- @cIi + 1 }
+        else if (op == opLayerMeta()) { cIi <- @cIi + 4 }
+        else if (op == opLayerDef()) { cFi <- @cFi + 20; cIi <- @cIi + 6 };
+        cOi <- @cOi + 1
+    };
+    assert(@foundCustomCodeInk);
+    assert(@foundSoftLinkUl);
+
+    // Mobile hanging indent, flat quote, copy button & dark theme repaint
+    setDarkTheme(false);
+    let mobileMd = "## 主要精修项\n\n- 零阴影、零渐变：`ui/src/*.sdr`\n  - 二级嵌套项\n- [ ] 待办任务\n- [x] 已完成任务\n\n> [!NOTE]\n> 极简无框提示。\n\n> 极简现代排版引用。\n\n```sh\necho ok\n```";
+    let t = testerNew(390.0, 844.0, () -> {
+        let _ = scrollBox(() -> {
+            let _ = col(() -> {
+                let _ = markdownView(mobileMd);
+                ()
+            }) |> fillW |> pad(16.0) |> alignStretch;
+            ()
+        }) |> fill;
+        ()
+    });
+    let _ = testerStep(t);
+    assert(vecLen(testerScrollFaults(t)) == 0);
+    assert(match testerFindTag(t, "md-task-unchecked") { Some(_) -> true, None -> false });
+    assert(match testerFindTag(t, "md-task-checked") { Some(_) -> true, None -> false });
+    assert(match testerFindTag(t, "md-callout") { Some(_) -> true, None -> false });
+    assert(match testerFindTag(t, "md-code") { Some(_) -> true, None -> false });
+    match testerFindTag(t, "md-quote") {
+        Some(qn) -> {
+            assert(nodeBg(qn) == transparent());
+            assert(nodeRadius(qn) == 0.0);
+            let qb = nodeBorders(qn);
+            assert(qb.left == 2.0 && qb.top == 0.0 && qb.right == 0.0 && qb.bottom == 0.0);
+        },
+        None -> assert(false),
+    };
+    assert(testerClickTag(t, "code-copy"));
+    let _ = testerStep(t);
+    assert(testerClipboard(t) == "echo ok");
+
+    // Env-derived multi-scope isolation + owner teardown cleanup
+    let lightTh = defaultThemeLight();
+    let darkTh = defaultThemeDark();
+    let mdThA = signal(lightTh);
+    let mdThB = signal(darkTh);
+    let mdT = testerNew(480.0, 320.0, () -> {
+        let _ = col(() -> {
+            let _ = provideTheme(mdThA, () -> {
+                let _ = col(() -> { let _ = markdownView("Hello **world**"); () }) |> testId("md-a");
+                ()
+            });
+            let _ = provideTheme(mdThB, () -> {
+                let _ = col(() -> { let _ = markdownView("Hello **dark**"); () }) |> testId("md-b");
+                ()
+            });
+            ()
+        }) |> fillW |> gap(8.0);
+        ()
+    });
+    let _ = testerStep(mdT);
+    let firstTextInk = (rootTag: String) -> match testerFindTag(mdT, rootTag) {
+        Some(rn) -> {
+            let found: Cell (Option Color) = cell None;
+            let walk = cell [nodeIdOf(rn)];
+            while (match @found { None -> match @walk { Cons(_, _) -> true, Nil -> false }, Some(_) -> false }) {
+                match @walk {
+                    Cons(cid, rest) -> {
+                        walk <- rest;
+                        match treeGet(mdT.rt.tree, cid) {
+                            Some(cn) -> {
+                                if (nodeHasRichText(cn) || nodeHasText(cn)) {
+                                    found <- Some(nodeTextColor(cn))
+                                } else {
+                                    let cc = nodeChildCount(cn);
+                                    let i = cell 0;
+                                    while (@i < cc) {
+                                        match carafe.tree.nodeChildAt(cn, @i) {
+                                            Some(chid) -> walk <- Cons(chid, @walk),
+                                            None -> (),
+                                        };
+                                        i <- @i + 1
+                                    }
+                                }
+                            },
+                            None -> (),
+                        }
+                    },
+                    Nil -> (),
+                }
+            };
+            @found
+        },
+        None -> None,
+    };
+    assert(firstTextInk("md-a") == Some(lightTh.colors.ink));
+    assert(firstTextInk("md-b") == Some(darkTh.colors.ink));
+    mdThA := darkTh;
+    let _ = testerStep(mdT);
+    assert(firstTextInk("md-a") == Some(darkTh.colors.ink));
+    assert(firstTextInk("md-b") == Some(darkTh.colors.ink));
+
+    // Owner cleanup check
+    let mdThOwn = signal(lightTh);
+    let mdOwnT = testerNew(420.0, 260.0, () -> provideTheme(mdThOwn, () -> {
+        let _ = col(() -> { let _ = markdownView("Hello **world**"); () }) |> testId("md-own-parent");
+        ()
+    }));
+    let mdParent = match testerFindTag(mdOwnT, "md-own-parent") {
+        Some(n) -> n,
+        None -> panic("missing md-own-parent"),
+    };
+    assert(signalSubCount(mdThOwn) > 0 && nodeChildCount(mdParent) == 1);
+    treeClearChildren(mdOwnT.rt.tree, nodeIdOf(mdParent));
+    mdThOwn := darkTh;
+    assert(nodeChildCount(mdParent) == 0);
+    assert(signalSubCount(mdThOwn) == 0);
+
+    // Custom fence parsing
+    let customOpts = defaultOptions() |> withCustomFence((lang: String) -> if (lang == "mermaid") Some("mermaid") else None);
+    let customBlocks = parseMarkdownWith("```mermaid\ngraph LR; A-->B\n```", customOpts);
+    assert(match customBlocks { Cons(Custom { kind: "mermaid", payload: _ }, Nil) -> true, _ -> false });
+
+    printLn("[PASS] carafe_components.markdown (parser, flat renderer, hooks, math, Env isolation, owner cleanup)")
+}
+
+// ============================================================================
+// 4. Native GPU Chart Tests
+// ============================================================================
+
+def testNativeGpuCharts(): Void = {
+    assert(chartToneColor(ToneBlue, 0, false) != chartToneColor(ToneBlue, 0, true));
+    let t = testerNew(820.0, 960.0, () -> {
+        let _ = scrollBox(() -> {
+            let _ = col(() -> {
+                let _ = sparkline([10.0, 6.0, 4.0, 1.5, 0.3], ToneGreen, 84.0, 26.0) |> testId("ch-spark");
+                let _ = barChart(
+                    ["Parse", "Frame", "Theme"],
+                    [
+                        ChartSeries { csName: "Carafe", csValues: [0.2, 0.3, 0.1], csTone: ToneGreen },
+                        ChartSeries { csName: "WebView", csValues: [12.0, 42.0, 16.0], csTone: ToneAmber },
+                    ],
+                    false,
+                    "ms",
+                    150.0
+                ) |> testId("ch-bar");
+                let _ = hbarChart(
+                    [
+                        ChartItem { ciLabel: "Metal", ciValue: 96.0, ciNote: "96%", ciTone: ToneBlue },
+                        ChartItem { ciLabel: "WebGL2", ciValue: 92.0, ciNote: "92%", ciTone: ToneGreen },
+                    ],
+                    Some(100.0),
+                    "%"
+                ) |> testId("ch-hbar");
+                let _ = lineChart(
+                    ["Mon", "Tue", "Wed", "Thu"],
+                    [ChartSeries { csName: "RPS", csValues: [120.0, 180.0, 160.0, 240.0], csTone: ToneBlue }],
+                    "",
+                    130.0
+                ) |> testId("ch-line");
+                let _ = areaChart(
+                    ["Q1", "Q2", "Q3"],
+                    [ChartSeries { csName: "Mem", csValues: [24.0, 32.0, 28.0], csTone: TonePurple }],
+                    "MB",
+                    120.0
+                ) |> testId("ch-area");
+                let _ = donutChart(
+                    [
+                        ChartItem { ciLabel: "Native", ciValue: 75.0, ciNote: "", ciTone: ToneGreen },
+                        ChartItem { ciLabel: "Other", ciValue: 25.0, ciNote: "", ciTone: ToneRed },
+                    ],
+                    "100%",
+                    true,
+                    160.0
+                ) |> testId("ch-donut");
+                let _ = scatterChart(
+                    [ScatterSeries {
+                        ssName: "Runs",
+                        ssPoints: [
+                            ScatterPoint { spX: 1.0, spY: 2.0, spLabel: "A" },
+                            ScatterPoint { spX: 4.0, spY: 9.0, spLabel: "B" },
+                        ],
+                        ssTone: ToneBlue,
+                    }],
+                    "s",
+                    "ms",
+                    130.0
+                ) |> testId("ch-scatter");
+                ()
+            }) |> fillW |> pad(16.0) |> gap(12.0) |> alignStretch;
+            ()
+        }) |> fill;
+        ()
+    });
+    assert(testerImageCount(t) == 0);
+    let fb0 = testerFrame(t);
+    assert(fb0.quadCount > 100);
+    assert(fb0.lineCount >= 10);
+    assert(fb0.textCount > 10);
+    assert(testerHasDrawnText(t, "Carafe"));
+    assert(testerHasDrawnText(t, "WebView"));
+    assert(testerHasDrawnText(t, "Metal"));
+    assert(testerHasDrawnText(t, "Native"));
+    assert(vecLen(testerScrollFaults(t)) == 0);
+
+    let bb = testerBounds(t, "ch-bar");
+    testerMoveTo(t, bb.x + bb.w * 0.5, bb.y + bb.h * 0.5);
+    assert(testerHasDrawnText(t, "42ms"));
+    assert(testerHasDrawnText(t, "0.3ms"));
+
+    testerMoveTo(t, 2.0, 2.0);
+    assert(!testerHasDrawnText(t, "42ms"));
+    setDarkTheme(true);
+    let _ = testerStep(t);
+    assert(testerImageCount(t) == 0);
+    setDarkTheme(false);
+    let _ = testerStep(t);
+    assert(vecLen(testerScrollFaults(t)) == 0);
+    printLn("[PASS] carafe_components.chart (7 chart types, hover tooltip, dark mode, 0 OP_IMAGE, 0 scroll faults)")
+}
+
+// ============================================================================
+// 5. Theme Token Lens + Modern Pipeable UI Kit + Regressions
+// ============================================================================
+
+def testThemeAndModernUiKit(): Void = {
+    let thOuter = signal(defaultThemeLight());
+    let domKey = envKeyNew(
+        compatReactor(),
+        () -> DomainPaletteSample { dotActive: rgb(10, 180, 90), tagBg: rgb(230, 245, 235) }
+    );
+    let domSigA = signal(DomainPaletteSample { dotActive: rgb(12, 120, 240), tagBg: rgb(220, 235, 255) });
+    let domSigB = signal(DomainPaletteSample { dotActive: rgb(240, 80, 20), tagBg: rgb(255, 235, 220) });
+    let dotTok = domainTok(domKey, p -> p.dotActive);
+
+    let thT = testerNewDsl(480.0, 360.0, () ->
+        provideThemeEnv(thOuter, () ->
+            carafe.dsl.col([
+                carafe.dsl.emptyBox() |> width(80.0) |> height(T.rowH)
+                    |> bg(T.surface)
+                    |> radius(T.radiusMd)
+                    |> testId("tok-outer"),
+                carafe.dsl.text("Ink") |> size(T.fontMd) |> ink(T.ink)
+                    |> testId("tok-text"),
+                withTheme(withThemeScale(ScaleTouch), () ->
+                    carafe.dsl.emptyBox() |> width(80.0) |> height(T.rowH)
+                        |> bg(T.surfaceSubtle)
+                        |> testId("tok-touch")
+                ),
+                provideEnvInReactor(compatReactor(), domKey, () -> get(domSigA), () ->
+                    carafe.dsl.emptyBox() |> width(20.0) |> height(20.0) |> bg(dotTok) |> testId("dom-a")
+                ),
+                provideEnvInReactor(compatReactor(), domKey, () -> get(domSigB), () ->
+                    carafe.dsl.emptyBox() |> width(20.0) |> height(20.0) |> bg(dotTok) |> testId("dom-b")
+                ),
+            ]) |> fillW |> bg(T.canvas) |> testId("tok-root")
+        )
+    );
+    let _ = testerStep(thT);
+    let lightTh = defaultThemeLight();
+    let darkTh = defaultThemeDark();
+    match testerFindTag(thT, "tok-outer") {
+        Some(n) -> assert(nodeBg(n) == lightTh.colors.surface),
+        None -> assert(false),
+    };
+    assert(absFloat((testerBounds(thT, "tok-outer")).h - lightTh.metrics.rowMinH) < 0.5);
+    assert(absFloat((testerBounds(thT, "tok-touch")).h - (themeMetricsFor(ScaleTouch)).rowMinH) < 0.5);
+    match testerFindTag(thT, "dom-a") {
+        Some(n) -> assert(nodeBg(n) == rgb(12, 120, 240)),
+        None -> assert(false),
+    };
+    match testerFindTag(thT, "dom-b") {
+        Some(n) -> assert(nodeBg(n) == rgb(240, 80, 20)),
+        None -> assert(false),
+    };
+
+    thOuter := themeFor(true, ScaleTouch);
+    domSigA := DomainPaletteSample { dotActive: rgb(90, 210, 120), tagBg: rgb(20, 40, 30) };
+    let _ = testerStep(thT);
+    match testerFindTag(thT, "tok-outer") {
+        Some(n) -> assert(nodeBg(n) == darkTh.colors.surface),
+        None -> assert(false),
+    };
+    match testerFindTag(thT, "tok-text") {
+        Some(n) -> assert(nodeTextColor(n) == darkTh.colors.ink),
+        None -> assert(false),
+    };
+    assert(absFloat((testerBounds(thT, "tok-outer")).h - (themeMetricsFor(ScaleTouch)).rowMinH) < 0.5);
+    match testerFindTag(thT, "dom-a") {
+        Some(n) -> assert(nodeBg(n) == rgb(90, 210, 120)),
+        None -> assert(false),
+    };
+    match testerFindTag(thT, "dom-b") {
+        Some(n) -> assert(nodeBg(n) == rgb(240, 80, 20)),
+        None -> assert(false),
+    };
+
+    // Theme style transform helpers
+    let styled = lightTh |> withTabStyle(TabPill) |> withRowStyle(RowInset) |> withFieldStyle(FieldOutlined) |> withButtonBorder(1.0);
+    assert(styled.style.tabStyle == TabPill);
+    assert(styled.style.rowStyle == RowInset);
+    assert(styled.style.fieldStyle == FieldOutlined);
+    assert(styled.style.buttonBorderWidth == 1.0);
+    let customFrom = themeFrom(lightTh.colors, ScaleCompact);
+    assert(customFrom.colors == lightTh.colors);
+
+    // Modern pipeable UI Kit controls + disclosure (crossfadeReveal 0 Base repaint)
+    let btnHits = cell 0;
+    let disSig = signal(false);
+    let busySig = signal(false);
+    let rowHits = cell 0;
+    let tabSig = signal(0);
+    let qSig = signal("hello");
+    let mlSig = signal("line1");
+    let submittedVal = cell "";
+    let discOpen = signal(false);
+    let fcSearch = focusController();
+    let asyncSig: Signal (AsyncState String) = signal(AsyncLoading);
+    let retryHits = cell 0;
+    let uiTh = signal(lightTh);
+
+    let uiT = testerNewDsl(480.0, 640.0, () ->
+        provideThemeEnv(uiTh, () ->
+            carafe.dsl.col([
+                intoView(
+                    button("Save", () -> { btnHits <- @btnHits + 1 })
+                        |> primary
+                        |> sm
+                        |> disabled(() -> get(disSig))
+                        |> loading(() -> get(busySig))
+                ) |> testId("ui-btn"),
+                intoView(
+                    iconButton(iconPlus(), () -> { btnHits <- @btnHits + 10 })
+                        |> ghost
+                        |> sm
+                        |> ariaLabelOf("Add item")
+                ) |> testId("ui-icon-btn"),
+                intoView(
+                    searchField(qSig, "Search...")
+                        |> fieldStyle(FieldOutlined)
+                        |> fieldFocus(fcSearch)
+                        |> fieldInputTestId("ui-search-in")
+                        |> fieldClearTestId("ui-search-clear")
+                ),
+                intoView(
+                    textField(mlSig, "Notes")
+                        |> multiline
+                        |> autoGrow
+                        |> fieldStyle(FieldPlain)
+                        |> fieldMono
+                        |> fieldSubmitOnEnter
+                        |> fieldEnterKeyHint(EnterKeySend)
+                        |> fieldOnSubmit(s -> { submittedVal <- s })
+                        |> fieldInputTestId("ui-ml-in")
+                ),
+                intoView(
+                    listRow("Profile")
+                        |> subtitle("Account settings")
+                        |> rowBadge("Pro")
+                        |> leading(() -> carafe.dsl.emptyBox() |> width(12.0) |> height(12.0))
+                        |> trailing(() -> intoView(badge("Active") |> badgeSuccess))
+                        |> rowPress(() -> { rowHits <- @rowHits + 1 })
+                ) |> testId("ui-row"),
+                intoView(
+                    segmentedTabs([
+                        tabItemWith(0, () -> "One", () -> None, "ui-tab-0"),
+                        tabItemWith(1, () -> "Two", () -> Some(2), "ui-tab-1"),
+                    ], tabSig) |> tabStyle(TabPill)
+                ),
+                section("Details", () ->
+                    disclosure(
+                        discOpen,
+                        () -> carafe.dsl.text("Toggle details") |> padXY(12.0, 8.0) |> testId("ui-disc-hdr"),
+                        () -> carafe.dsl.text("Expanded body text") |> pad(12.0) |> testId("ui-disc-body")
+                    )
+                ),
+                intoView(emptyState("No results") |> emptySubtitle("Try another query")),
+                asyncView(asyncSig, Some(() -> { retryHits <- @retryHits + 1 }), msg ->
+                    carafe.dsl.text(msg) |> testId("ui-async-ready")
+                ),
+            ]) |> fillW |> gap(6.0) |> bg(T.canvas)
+        )
+    );
+    let _ = testerStep(uiT);
+    assert(testerAriaLabel(uiT, "ui-icon-btn") == "Add item");
+    assert(testerClickTag(uiT, "ui-btn"));
+    assert(@btnHits == 1);
+    disSig := true;
+    let _ = testerStep(uiT);
+    assert(testerClickTag(uiT, "ui-btn"));
+    assert(@btnHits == 1);
+    disSig := false;
+    busySig := true;
+    let _ = testerStep(uiT);
+    assert(testerClickTag(uiT, "ui-btn"));
+    assert(@btnHits == 1);
+    busySig := false;
+    let _ = testerStep(uiT);
+    assert(testerClickTag(uiT, "ui-row"));
+    assert(@rowHits == 1);
+    assert(testerClickTag(uiT, "ui-tab-1"));
+    assert(get(tabSig) == 1);
+    assert(testerClickTag(uiT, "ui-search-clear"));
+    assert(get(qSig) == "");
+    assert(testerClickTag(uiT, "ui-ml-in"));
+    testerKey(uiT, "Enter", false, false);
+    assert(@submittedVal == "line1");
+    assert(match testerFindTag(uiT, "ui-async-loading") { Some(_) -> true, None -> false });
+    asyncSig := AsyncError("boom");
+    let _ = testerStep(uiT);
+    assert(testerClickTag(uiT, "ui-async-retry"));
+    assert(@retryHits == 1);
+    asyncSig := AsyncEmpty;
+    let _ = testerStep(uiT);
+    assert(match testerFindTag(uiT, "ui-async-empty") { Some(_) -> true, None -> false });
+    asyncSig := AsyncReady("loaded");
+    let _ = testerStep(uiT);
+    assert(match testerFindTag(uiT, "ui-async-ready") { Some(_) -> true, None -> false });
+
+    // disclosure crossfadeReveal: 0 Base repaint during motion, 0 active layers at rest
+    let _ = testerSettleAnims(uiT);
+    assert(testerActiveLayerCount(uiT) == 0);
+    assert(testerClickTag(uiT, "ui-disc-hdr"));
+    let baseBefore = testerBaseRepaintCount(uiT);
+    testerAdvanceMs(uiT, 40);
+    assert(testerActiveLayerCount(uiT) > 0);
+    testerAdvanceMs(uiT, 40);
+    assert(testerBaseRepaintCount(uiT) == baseBefore);
+    let _ = testerSettleAnims(uiT);
+    assert(testerActiveLayerCount(uiT) == 0);
+    assert(match testerFindTag(uiT, "ui-disc-body") { Some(_) -> true, None -> false });
+    assert(testerClickTag(uiT, "ui-disc-hdr"));
+    let _ = testerSettleAnims(uiT);
+    assert(testerActiveLayerCount(uiT) == 0);
+    assert(match testerFindTag(uiT, "ui-disc-body") { Some(_) -> false, None -> true });
+
+    // Regression tests: disabled field inert & Tab skip, fieldMaxH, iconButton shrink, minHit floor
+    let dis = signal(false);
+    let val = signal("");
+    let query = signal("");
+    let submits = cell 0;
+    let fc = focusController();
+    let sc = focusController();
+    let disT = testerNewDsl(420.0, 260.0, () -> carafe.dsl.col([
+        intoView(textField(val, "edit") |> fieldFocus(fc) |> fieldInputTestId("r1-edit") |> fieldOnSubmit(_ -> { submits <- @submits + 1 }) |> disabled(() -> get(dis))),
+        intoView(searchField(query, "search") |> fieldFocus(sc) |> fieldInputTestId("r1-search") |> disabled(() -> get(dis))),
+    ]));
+    let _ = testerStep(disT);
+    focusInput(fc);
+    assert(treeFocusedId(disT.rt.tree) >= 0);
+    dis := true;
+    let _ = testerStep(disT);
+    assert(treeFocusedId(disT.rt.tree) < 0);
+    testerType(disT, "x");
+    testerKey(disT, "Enter", false, false);
+    focusInput(sc);
+    testerImeCommit(disT, "y");
+    assert(peek(val) == "" && peek(query) == "" && @submits == 0);
+
+    // iconButton shrinks cleanly Touch -> Compact
+    let icScope = signal(themeFor(false, ScaleTouch));
+    let compactTh = themeFor(false, ScaleCompact);
+    let icT = testerNewDsl(420.0, 180.0, () -> carafe.dsl.row([
+        provideThemeEnv(icScope, () -> intoView(iconButton(iconClose(), () -> ())) |> testId("r1-ic-switch")),
+        provideThemeEnv(compactTh, () -> intoView(iconButton(iconClose(), () -> ())) |> testId("r1-ic-ctrl")),
+    ]));
+    let _ = testerStep(icT);
+    let wTouch = (testerBounds(icT, "r1-ic-switch")).w;
+    let wCtrl = (testerBounds(icT, "r1-ic-ctrl")).w;
+    assert(wTouch > wCtrl);
+    icScope := compactTh;
+    let _ = testerStep(icT);
+    assert(absFloat((testerBounds(icT, "r1-ic-switch")).w - wCtrl) < 0.01);
+
+    // fieldMaxH constrains multiline autoGrow
+    let longVal = signal("a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\nq");
+    let mhT = testerNewDsl(360.0, 680.0, () -> carafe.dsl.col([
+        intoView(textField(longVal, "cap 60") |> multiline |> autoGrow |> fieldMaxH(60.0) |> fieldInputTestId("r1-cap-60")),
+        intoView(textField(longVal, "cap 90") |> multiline |> autoGrow |> fieldMaxH(90.0) |> fieldInputTestId("r1-cap-90")),
+    ]));
+    let _ = testerStep(mhT);
+    let h60 = (testerBounds(mhT, "r1-cap-60")).h;
+    let h90 = (testerBounds(mhT, "r1-cap-90")).h;
+    assert(h60 <= 60.01 && h90 <= 90.01 && h90 > h60);
+
+    // Tab skips disabled fields
+    let tabDis1 = signal("");
+    let tabDis2 = signal("");
+    let tabLive = signal("");
+    let tabT = testerNewDsl(420.0, 260.0, () -> carafe.dsl.col([
+        intoView(textField(tabDis1, "dis1") |> disabledVal(true)) |> testId("r2-dis-text"),
+        intoView(searchField(tabDis2, "dis2") |> disabledVal(true)) |> testId("r2-dis-search"),
+        intoView(textField(tabLive, "live") |> fieldInputTestId("r2-live-in")) |> testId("r2-live-shell"),
+    ]));
+    let _ = testerStep(tabT);
+    let liveShellId = match testerFindTag(tabT, "r2-live-shell") { Some(n) -> nodeIdOf(n), None -> -1 };
+    let liveId = match testerFindTag(tabT, "r2-live-in") { Some(n) -> nodeIdOf(n), None -> -1 };
+    testerKey(tabT, "Tab", false, false);
+    assert(treeFocusedId(tabT.rt.tree) == liveShellId);
+    testerKey(tabT, "Tab", false, false);
+    assert(treeFocusedId(tabT.rt.tree) == liveId);
+
+    // minHit preserves larger floor
+    let hitSz = signal(40.0);
+    let mhFloorT = testerNewDsl(320.0, 180.0, () -> carafe.dsl.row([
+        intoView(
+            pressable(() -> (), _pst ->
+                carafe.dsl.emptyBox() |> width(20.0) |> height(20.0) |> minWidth(70.0)
+            ) |> minHit(() -> get(hitSz))
+        ) |> testId("r2-minhit"),
+    ]));
+    let _ = testerStep(mhFloorT);
+    assert((testerBounds(mhFloorT, "r2-minhit")).w >= 69.9);
+    hitSz := 80.0;
+    let _ = testerStep(mhFloorT);
+    assert((testerBounds(mhFloorT, "r2-minhit")).w >= 79.9);
+    hitSz := 40.0;
+    let _ = testerStep(mhFloorT);
+    assert((testerBounds(mhFloorT, "r2-minhit")).w >= 69.9 && (testerBounds(mhFloorT, "r2-minhit")).w <= 70.1);
+
+    printLn("[PASS] carafe_components.theme & carafe_components.ui (Token lenses, DomainToken, modern Kit, disclosure, regressions)")
+}
+
+def testExtraUiControls(): Void = {
+    let chkSig = signal(false);
+    let togSig = signal(true);
+    let cntSig = signal(2);
+    let fltSig = signal(1.5);
+    let segSig = signal(0);
+    let splitSig = signal(180.0);
+    let extraT = testerNewDsl(480.0, 560.0, () ->
+        carafe.dsl.col([
+            checkbox("Agree", chkSig) |> testId("ex-chk"),
+            toggle("Enabled", togSig) |> testId("ex-tog"),
+            stepperInt(cntSig, 0, 10, 1),
+            stepperFloat(fltSig, 0.5, 3.0, 0.5),
+            segmented([("Alpha", 0), ("Beta", 1), ("Gamma", 2)], segSig),
+            card(carafe.dsl.col([
+                heading("Card Title"),
+                divider(),
+                mutedText("Muted copy"),
+                selectableText("Selectable body"),
+            ])),
+            splitPane(splitSig, 100.0, 360.0,
+                () -> carafe.dsl.text("Left"),
+                () -> carafe.dsl.text("Right")
+            ) |> height(60.0),
+        ]) |> fillW |> gap(8.0) |> bg(T.canvas)
+    );
+    let _ = testerStep(extraT);
+    assert(testerClickTag(extraT, "ex-chk"));
+    assert(get(chkSig) == true);
+    assert(testerClickTag(extraT, "ex-tog"));
+    assert(get(togSig) == false);
+    assert(testerHasDrawnText(extraT, "Card Title"));
+    assert(testerHasDrawnText(extraT, "Muted copy"));
+    assert(testerHasDrawnText(extraT, "Selectable body"));
+    assert(testerHasDrawnText(extraT, "Left"));
+    assert(testerHasDrawnText(extraT, "Right"));
+    printLn("[PASS] carafe_components.ui extra controls (checkbox, toggle, stepperInt, stepperFloat, segmented, card, heading, divider, mutedText, selectableText, splitPane)")
+}
+
+def main(): Void = {
+    testGenericTabsAndForm();
+    testVectorIcons();
+    testMarkdownParserAndRenderer();
+    testNativeGpuCharts();
+    testThemeAndModernUiKit();
+    testExtraUiControls();
+    printLn("ALL carafe_components tests passed.")
+}
