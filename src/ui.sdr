@@ -35,6 +35,7 @@ use carafe.view.{
 use carafe.dsl.{Build, empty, emptyBox, spacer, col, row, stack, text, when, switchView}
 use carafe.motion.{transitionSpec, crossfadeReveal}
 use carafe_components.icon.{IconSpec, iconSize, iconSearch, iconClose}
+use carafe_components.a11y.{RovingHorizontal, RovingWrap, rovingHandleKey}
 
 def dslIcon(spec: IconSpec): View / Build = {
     let v = emptyBox() |> width(16.0) |> height(16.0);
@@ -994,18 +995,16 @@ instance (Eq a) => IntoView (SegmentedTabsSpec a) {
         let effTsTok = tok(th -> match sp.styleOverride { Some(ts) -> ts, None -> th.style.tabStyle });
         let handleNav = (key: String, _shift: Bool, _cmd: Bool) -> {
             if (total <= 0) false
-            else if (key == "ArrowRight" || key == "ArrowLeft" || key == "Home" || key == "End") {
+            else {
                 let curIdx = tabIdxOf(sp.items, (sp.selectedFn)());
-                let nextIdx =
-                    if (key == "Home") 0
-                    else if (key == "End") total - 1
-                    else if (key == "ArrowRight") (if (curIdx < 0) 0 else (curIdx + 1) % total)
-                    else (if (curIdx < 0) total - 1 else (curIdx + total - 1) % total);
-                match listNth(sp.items, nextIdx) {
-                    Some(target) -> { (sp.onSelectFn)(target.tabValue); true },
+                match rovingHandleKey(RovingHorizontal, RovingWrap, curIdx, total, _ -> true, key) {
+                    Some(nextIdx) -> match listNth(sp.items, nextIdx) {
+                        Some(target) -> { (sp.onSelectFn)(target.tabValue); true },
+                        None -> false,
+                    },
                     None -> false,
                 }
-            } else false
+            }
         };
         let buildTab = (item: TabItem a) -> {
             let val = item.tabValue;
@@ -1257,26 +1256,18 @@ pub def (Eq a) => headlessTabsOn(
     let handleNav = (key: String, _shift: Bool, _cmd: Bool) -> {
         if (total <= 0) {
             false
-        } else if (key == "ArrowRight" || key == "ArrowLeft" || key == "Home" || key == "End") {
+        } else {
             let curIdx = findTabIndex(items, selected());
-            let nextIdx = if (key == "Home") {
-                0
-            } else if (key == "End") {
-                total - 1
-            } else if (key == "ArrowRight") {
-                if (curIdx < 0) 0 else (curIdx + 1) % total
-            } else {
-                if (curIdx < 0) total - 1 else (curIdx + total - 1) % total
-            };
-            match listNth(items, nextIdx) {
-                Some(target) -> {
-                    onSelect(target.tabValue);
-                    true
+            match rovingHandleKey(RovingHorizontal, RovingWrap, curIdx, total, _ -> true, key) {
+                Some(nextIdx) -> match listNth(items, nextIdx) {
+                    Some(target) -> {
+                        onSelect(target.tabValue);
+                        true
+                    },
+                    None -> false,
                 },
                 None -> false,
             }
-        } else {
-            false
         }
     };
     let children = carafe.dsl.buildList(() -> {

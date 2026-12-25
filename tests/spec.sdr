@@ -95,10 +95,41 @@ use carafe_components.chart.{
 }
 use carafe_components.overlay.{
     installCarafeThemeBridge, themeFloatingSurface, defaultToastSurface, themedToastHost,
-    MenuItem, MenuAction, MenuDivider,
+    tooltipPlaceBelowInt, tooltipTopInt,
+    dialog, alertDialog, dialogDescription, dialogBody,
+    dialogPrimary, dialogDanger, dialogSecondary, dialogCancelLabel,
+    dialogPanelTestId, dialogBackdropTestId, dialogPrimaryTestId, dialogSecondaryTestId,
+    MenuItem, MenuAction, MenuDivider, MenuLabel, MenuCheckbox, MenuRadio, MenuSubmenu,
     menuItem, menuItemIcon, menuItemDisabled, menuDanger, menuDangerIcon, menuDivider,
-    menuDisabled, menuShortcut, menuIcon, menuTestId
+    menuGroupLabel, menuCheckbox, menuRadio, menuSubmenu,
+    menuDisabled, menuShortcut, menuIcon, menuTestId,
+    menuCanActivate, menuItemIsInteractive, menuItemEnabled, menuFirstInteractive, menuNavigate,
+    dropdownMenu, menuWidth, menuPanelTestId, menuScrimTestId,
+    contextMenuController, openContextMenu, closeContextMenu, contextMenuOpenSignal, contextMenuTarget,
+    contextMenu, contextMenuWidth, contextMenuPanelTestId, contextMenuScrimTestId,
+    TooltipTop, TooltipBottom, tooltip, tooltipDelayMs, tooltipPlacement, tooltipTestId
 }
+use carafe_components.a11y.{
+    RovingForward, RovingBackward, RovingHome, RovingEnd,
+    RovingWrap, RovingClamp, RovingVertical, RovingHorizontal, RovingBoth,
+    RovingState, rovingStateValid, rovingClampIndex, rovingStepRaw, rovingNextCandidate, rovingScanDecision,
+    rovingStateMove, rovingDirScansForward, rovingFindEnabled, rovingHandleKey,
+    rovingController, rovingSetEnabledFn, rovingSetCount, rovingActiveIndex, rovingMove, rovingKeyHandler,
+    tabStop, focusVisibleRing, focusVisibleWithin, ariaStateOf,
+    ariaFormatLabel, emptyAriaState, ariaRole, ariaExpanded, ariaSelected, ariaChecked, ariaInvalid, ariaBusy
+}
+use carafe_components.feedback.{
+    progressClampRatio, progressPercentInt, progressRatioToPercent, progressIndeterminateSpanInt,
+    ProgressAccent, ProgressSuccess, ProgressWarning, ProgressDanger,
+    progress, progressVal, progressIndeterminate, progressMax, progressTone,
+    progressRing, progressShowLabel, progressLabel, progressTestId,
+    spinner, spinnerLabel, spinnerTestId,
+    skeleton, skeletonLine, skeletonCircle, skeletonFillW, skeletonAnimated, skeletonTestId, skeletonLines,
+    alert, banner, alertInfo, alertSuccess, alertWarning, alertDanger,
+    alertDescription, alertAction, alertDismissible, alertOpen, alertTestId
+}
+use carafe.view.{popoverAnchor, bindAnchor}
+use carafe.tester.{testerSetReducedMotion}
 
 // ============================================================================
 // Shared Test Types & Helpers
@@ -1081,6 +1112,393 @@ def testOverlayHelpersAndBridge(): Void = {
     printLn("[PASS] carafe_components.overlay (installCarafeThemeBridge, themeFloatingSurface, MenuItem builders)")
 }
 
+def testA11yAndRovingNavigation(): Void = {
+    // Verified roving arithmetic & boundary invariants
+    assert(rovingClampIndex(5, 0) == -1);
+    assert(rovingClampIndex(-3, 4) == 0);
+    assert(rovingClampIndex(2, 4) == 2);
+    assert(rovingClampIndex(9, 4) == 3);
+
+    assert(rovingStepRaw(0, 1, RovingForward, RovingWrap) == 0);
+    assert(rovingStepRaw(-1, 3, RovingForward, RovingWrap) == 0);
+    assert(rovingStepRaw(-1, 3, RovingBackward, RovingWrap) == 2);
+    assert(rovingStepRaw(2, 3, RovingForward, RovingWrap) == 0);
+    assert(rovingStepRaw(2, 3, RovingForward, RovingClamp) == 2);
+    assert(rovingStepRaw(0, 3, RovingBackward, RovingWrap) == 2);
+    assert(rovingStepRaw(0, 3, RovingBackward, RovingClamp) == 0);
+    assert(rovingStepRaw(1, 3, RovingHome, RovingClamp) == 0);
+    assert(rovingStepRaw(1, 3, RovingEnd, RovingClamp) == 2);
+
+    assert(rovingNextCandidate(2, 3, true, RovingWrap) == 0);
+    assert(rovingNextCandidate(2, 3, true, RovingClamp) == -1);
+    assert(rovingNextCandidate(0, 3, false, RovingWrap) == 2);
+    assert(rovingNextCandidate(0, 3, false, RovingClamp) == -1);
+    assert(rovingScanDecision(1, 0, 3, true, true, RovingWrap) == 1);
+    assert(rovingScanDecision(1, 2, 3, false, true, RovingWrap) == -1);
+    assert(rovingDirScansForward(RovingForward) && rovingDirScansForward(RovingHome));
+    assert(!rovingDirScansForward(RovingBackward) && !rovingDirScansForward(RovingEnd));
+
+    let st0 = RovingState { activeIdx: 0, count: 4 };
+    assert(rovingStateValid(st0));
+    let st1 = rovingStateMove(st0, RovingEnd, RovingClamp);
+    assert(rovingStateValid(st1) && st1.activeIdx == 3);
+    let stEmpty = rovingStateMove(RovingState { activeIdx: -1, count: 0 }, RovingForward, RovingWrap);
+    assert(rovingStateValid(stEmpty) && stEmpty.activeIdx == -1);
+
+    // Skip disabled items: [enabled, disabled, disabled, enabled, disabled]
+    let isEn = (i: Int) -> i == 0 || i == 3;
+    assert(rovingFindEnabled(0, 5, RovingForward, RovingWrap, isEn) == Some(3));
+    assert(rovingFindEnabled(3, 5, RovingForward, RovingWrap, isEn) == Some(0));
+    assert(rovingFindEnabled(3, 5, RovingForward, RovingClamp, isEn) == Some(3));
+    assert(rovingFindEnabled(0, 5, RovingBackward, RovingWrap, isEn) == Some(3));
+    assert(rovingFindEnabled(-1, 5, RovingHome, RovingClamp, i -> i == 2 || i == 4) == Some(2));
+    assert(rovingFindEnabled(-1, 5, RovingEnd, RovingClamp, i -> i == 2 || i == 3) == Some(3));
+    assert(rovingFindEnabled(0, 5, RovingForward, RovingWrap, _ -> false) == None);
+
+    assert(rovingHandleKey(RovingVertical, RovingWrap, 0, 5, isEn, "ArrowDown") == Some(3));
+    assert(rovingHandleKey(RovingVertical, RovingWrap, 0, 5, isEn, "ArrowRight") == None);
+    assert(rovingHandleKey(RovingHorizontal, RovingWrap, 0, 5, isEn, "ArrowRight") == Some(3));
+    assert(rovingHandleKey(RovingBoth, RovingWrap, 3, 5, isEn, "ArrowLeft") == Some(0));
+
+    let rc = rovingController(5, RovingVertical, RovingWrap);
+    rovingSetEnabledFn(rc, isEn);
+    assert(rovingMove(rc, RovingForward) && rovingActiveIndex(rc) == 3);
+    let kh = rovingKeyHandler(rc);
+    assert(kh("ArrowDown", false, false) && rovingActiveIndex(rc) == 0);
+    rovingSetCount(rc, 2);
+    assert(rovingActiveIndex(rc) == 0);
+
+    // Structured ARIA helpers & focus-visible rings synced to nodeAriaLabel
+    let expSig = signal(false);
+    let selSig = signal(false);
+    let chkSig = signal(true);
+    let invSig = signal(false);
+    let bsySig = signal(false);
+    let aT = testerNewDsl(320.0, 200.0, () ->
+        carafe.dsl.col([
+            carafe.dsl.emptyBox() |> width(80.0) |> height(28.0)
+                |> carafe.view.ariaLabel("Menu")
+                |> ariaRole("button")
+                |> ariaExpanded(expSig)
+                |> ariaSelected(selSig)
+                |> ariaChecked(chkSig)
+                |> ariaInvalid(invSig)
+                |> ariaBusy(bsySig)
+                |> focusVisibleRing
+                |> tabStop(() -> true)
+                |> testId("a11y-btn"),
+            carafe.dsl.emptyBox() |> width(80.0) |> height(28.0)
+                |> focusVisibleWithin
+                |> testId("a11y-wrap"),
+        ])
+    );
+    let _ = testerStep(aT);
+    assert(strContains(testerAriaLabel(aT, "a11y-btn"), "Menu"));
+    assert(strContains(testerAriaLabel(aT, "a11y-btn"), "collapsed"));
+    assert(strContains(testerAriaLabel(aT, "a11y-btn"), "checked"));
+    match testerFindTag(aT, "a11y-btn") {
+        Some(n) -> assert((ariaStateOf(n)).ariaRoleName == "button"),
+        None -> assert(false),
+    };
+    expSig := true;
+    selSig := true;
+    chkSig := false;
+    invSig := true;
+    bsySig := true;
+    let _ = testerStep(aT);
+    let lbl = testerAriaLabel(aT, "a11y-btn");
+    assert(strContains(lbl, "expanded") && strContains(lbl, "selected") && strContains(lbl, "unchecked") && strContains(lbl, "invalid") && strContains(lbl, "busy"));
+    printLn("[PASS] carafe_components.a11y (verified roving kernels, skip-disabled scan, controller, focus-visible, ARIA state sync)")
+}
+
+def testFeedbackQuartet(): Void = {
+    // Verified kernels
+    assert(progressClampRatio(-5.0, 100.0) == 0.0);
+    assert(progressClampRatio(25.0, 100.0) == 0.25);
+    assert(progressClampRatio(150.0, 100.0) == 1.0);
+    assert(progressClampRatio(10.0, 0.0) == 0.0);
+    assert(progressClampRatio(0.0 / 0.0, 100.0) == 0.0);
+    assert(progressPercentInt(-1, 100) == 0);
+    assert(progressPercentInt(35, 100) == 35);
+    assert(progressPercentInt(120, 100) == 100);
+    assert(progressPercentInt(10, 0) == 0);
+    assert(progressRatioToPercent(0.646) == 65);
+    let (lo0, hi0) = progressIndeterminateSpanInt(0, 200, 300);
+    assert(lo0 == 0 && hi0 == 0);
+    let (lo1, hi1) = progressIndeterminateSpanInt(500, 200, 300);
+    assert(lo1 >= 0 && hi1 > lo1 && hi1 <= 200);
+    let (lo2, hi2) = progressIndeterminateSpanInt(1000, 200, 300);
+    assert(lo2 >= 0 && hi2 <= 200);
+
+    let pct = signal(42.0);
+    let alertVis = signal(true);
+    let alertActHits = cell 0;
+    let alertDismissHits = cell 0;
+    let fT = testerNewDsl(480.0, 520.0, () ->
+        carafe.dsl.col([
+            intoView(
+                progress(() -> get(pct))
+                    |> progressMax(100.0)
+                    |> progressTone(ProgressSuccess)
+                    |> progressShowLabel
+                    |> progressLabel("Upload")
+                    |> progressTestId("fb-prog-lin")
+            ),
+            intoView(
+                progressIndeterminate()
+                    |> progressTestId("fb-prog-ind")
+            ),
+            intoView(
+                progressVal(75.0)
+                    |> progressRing
+                    |> progressShowLabel
+                    |> progressTone(ProgressAccent)
+                    |> progressTestId("fb-prog-ring")
+            ),
+            intoView(spinner() |> sm |> spinnerTestId("fb-spin-sm")),
+            intoView(spinner() |> md |> spinnerTestId("fb-spin-md")),
+            intoView(spinner() |> lg |> spinnerLabel("Syncing") |> spinnerTestId("fb-spin-lg")),
+            intoView(skeleton(120.0, 18.0) |> skeletonAnimated(false) |> skeletonTestId("fb-skel-blk")),
+            intoView(skeletonCircle(32.0) |> skeletonTestId("fb-skel-circ")),
+            intoView(skeletonLine(160.0) |> skeletonFillW |> skeletonTestId("fb-skel-line")),
+            skeletonLines(3),
+            intoView(
+                alert("Heads up")
+                    |> alertWarning
+                    |> alertDescription("Check your configuration.")
+                    |> alertAction("Fix", () -> { alertActHits <- @alertActHits + 1 })
+                    |> alertDismissible(() -> { alertDismissHits <- @alertDismissHits + 1 })
+                    |> alertOpen(alertVis)
+                    |> alertTestId("fb-alert")
+            ),
+            intoView(
+                banner("System maintenance tonight")
+                    |> alertInfo
+                    |> alertTestId("fb-banner")
+            ),
+        ]) |> fillW |> pad(16.0) |> gap(10.0) |> bg(T.canvas)
+    );
+    let _ = testerStep(fT);
+    assert(testerImageCount(fT) == 0);
+    assert(testerHasDrawnText(fT, "Upload"));
+    assert(testerHasDrawnText(fT, "42%"));
+    assert(testerHasDrawnText(fT, "75%"));
+    assert(testerHasDrawnText(fT, "Heads up"));
+    assert(testerHasDrawnText(fT, "System maintenance tonight"));
+    assert(testerAriaLabel(fT, "fb-spin-lg") == "Syncing, busy");
+
+    pct := 88.0;
+    let _ = testerStep(fT);
+    assert(testerHasDrawnText(fT, "88%"));
+
+    // Verify alert action & dismiss with crossfadeReveal clean settle
+    assert(testerClickTag(fT, "fb-alert-dismiss"));
+    assert(@alertDismissHits == 1);
+    let _ = testerSettleAnims(fT);
+    assert(get(alertVis) == false);
+    assert(testerActiveLayerCount(fT) == 0);
+
+    // Reduced motion spinner renders cleanly without errors
+    testerSetReducedMotion(fT, true);
+    testerAdvanceMs(fT, 120);
+    assert(match testerFindTag(fT, "fb-spin-md") { Some(_) -> true, None -> false });
+    testerSetReducedMotion(fT, false);
+    printLn("[PASS] carafe_components.feedback (progress linear/ring/indeterminate, spinner sm/md/lg, skeleton, alert/banner)")
+}
+
+def testDialogsMenusAndTooltips(): Void = {
+    // Pure tooltip placement kernels
+    assert(!tooltipPlaceBelowInt(true, 200, 30, 600, 8, 6, 30));
+    assert(tooltipPlaceBelowInt(true, 10, 20, 600, 8, 6, 30));
+    let tyTop = tooltipTopInt(false, 200, 30, 600, 8, 6, 30);
+    assert(tyTop == 164);
+    let tyClamp = tooltipTopInt(false, 10, 20, 600, 8, 6, 30);
+    assert(tyClamp >= 8);
+
+    // 1. Dialog & AlertDialog
+    let dlgOpen = signal(false);
+    let alertOpen = signal(false);
+    let priHits = cell 0;
+    let dangerHits = cell 0;
+    let dT = testerNewDsl(640.0, 480.0, () ->
+        carafe.dsl.col([
+            carafe.dsl.text("Base Screen") |> testId("dlg-base"),
+            intoView(
+                dialog(dlgOpen, "Edit Profile")
+                    |> dialogDescription("Update your display name.")
+                    |> dialogBody(() -> carafe.dsl.text("Custom Body") |> testId("dlg-body"))
+                    |> dialogCancelLabel("Cancel")
+                    |> dialogPrimary("Save", () -> { priHits <- @priHits + 1 })
+                    |> dialogPanelTestId("dlg-panel")
+                    |> dialogBackdropTestId("dlg-backdrop")
+                    |> dialogPrimaryTestId("dlg-pri")
+                    |> dialogSecondaryTestId("dlg-sec")
+            ),
+            intoView(
+                alertDialog(alertOpen, "Delete Item?")
+                    |> dialogDescription("This action cannot be undone.")
+                    |> dialogDanger("Delete", () -> { dangerHits <- @dangerHits + 1 })
+                    |> dialogPanelTestId("adlg-panel")
+                    |> dialogBackdropTestId("adlg-backdrop")
+                    |> dialogPrimaryTestId("adlg-pri")
+                    |> dialogSecondaryTestId("adlg-sec")
+            ),
+        ]) |> fill
+    );
+    let _ = testerStep(dT);
+    assert(match testerFindTag(dT, "dlg-panel") { None -> true, Some(_) -> false });
+
+    dlgOpen := true;
+    let _ = testerSettleAnims(dT);
+    assert(match testerFindTag(dT, "dlg-panel") { Some(_) -> true, None -> false });
+    assert(testerHasDrawnText(dT, "Edit Profile"));
+    assert(testerHasDrawnText(dT, "Custom Body"));
+    assert(testerClickTag(dT, "dlg-pri"));
+    let _ = testerSettleAnims(dT);
+    assert(@priHits == 1);
+    assert(get(dlgOpen) == false);
+    assert(testerActiveLayerCount(dT) == 0);
+
+    // Dialog closes on Escape
+    dlgOpen := true;
+    let _ = testerSettleAnims(dT);
+    testerKey(dT, "Escape", false, false);
+    let _ = testerSettleAnims(dT);
+    assert(get(dlgOpen) == false);
+
+    // AlertDialog ignores backdrop click, requires explicit button
+    alertOpen := true;
+    let _ = testerSettleAnims(dT);
+    let _ = testerClickTag(dT, "adlg-backdrop");
+    let _ = testerStep(dT);
+    assert(get(alertOpen) == true);
+    assert(testerClickTag(dT, "adlg-sec"));
+    let _ = testerSettleAnims(dT);
+    assert(get(alertOpen) == false && @dangerHits == 0);
+
+    alertOpen := true;
+    let _ = testerSettleAnims(dT);
+    assert(testerClickTag(dT, "adlg-pri"));
+    let _ = testerSettleAnims(dT);
+    assert(get(alertOpen) == false && @dangerHits == 1);
+    assert(testerActiveLayerCount(dT) == 0);
+
+    // 2. MenuItem ADT & roving navigation
+    let chk = signal(false);
+    let radioVal = signal(0);
+    let actHits = cell 0;
+    let subHits = cell 0;
+    let items = [
+        menuGroupLabel("Actions"),
+        menuItem("Rename", () -> { actHits <- @actHits + 1 }) |> menuTestId("mi-rename"),
+        menuItemDisabled("Unavailable"),
+        menuDivider(),
+        menuCheckbox("Auto-save", chk) |> menuTestId("mi-chk"),
+        menuRadio("Compact", () -> get(radioVal) == 0, () -> { radioVal := 0 }) |> menuTestId("mi-r0"),
+        menuSubmenu("More", [
+            menuItem("Export", () -> { subHits <- @subHits + 1 }) |> menuTestId("mi-export"),
+        ]) |> menuTestId("mi-sub"),
+    ];
+    assert(menuCanActivate(true, false));
+    assert(!menuCanActivate(true, true));
+    assert(!menuCanActivate(false, false));
+    assert(!menuItemIsInteractive(menuGroupLabel("G")));
+    assert(!menuItemEnabled(menuItemDisabled("X")));
+    assert(menuFirstInteractive(items) == 1);
+    assert(menuNavigate(items, 1, "ArrowDown") == Some(4)); // skips disabled(2) and divider(3)
+    assert(menuNavigate(items, 4, "ArrowUp") == Some(1));
+    assert(menuNavigate(items, 1, "ArrowUp") == Some(6));   // wraps to submenu
+
+    // 3. DropdownMenu interactive keyboard nav + checkbox + submenu + ESC
+    let ddOpen = signal(false);
+    let ddAnchor = popoverAnchor();
+    let ddT = testerNewDsl(640.0, 480.0, () ->
+        carafe.dsl.col([
+            intoView(button("Open Menu", () -> { ddOpen := true }) |> primary)
+                |> bindAnchor(ddAnchor)
+                |> testId("dd-trigger"),
+            intoView(dropdownMenu(ddOpen, ddAnchor, items) |> menuWidth(220.0)),
+        ]) |> fill |> pad(20.0)
+    );
+    let _ = testerStep(ddT);
+    assert(testerClickTag(ddT, "dd-trigger"));
+    let _ = testerSettleAnims(ddT);
+    assert(match testerFindTag(ddT, "ui-dropdown-panel") { Some(_) -> true, None -> false });
+    assert(testerHasDrawnText(ddT, "Actions"));
+    assert(testerHasDrawnText(ddT, "Rename"));
+    // Keyboard ArrowDown skips disabled+divider -> checkbox -> Enter toggles chk
+    testerKey(ddT, "ArrowDown", false, false);
+    testerKey(ddT, "Enter", false, false);
+    let _ = testerStep(ddT);
+    assert(get(chk) == true);
+    // Navigate to submenu (End -> idx 6), ArrowRight enters submenu, Enter fires Export
+    testerKey(ddT, "End", false, false);
+    testerKey(ddT, "ArrowRight", false, false);
+    let _ = testerStep(ddT);
+    assert(testerHasDrawnText(ddT, "Export"));
+    testerKey(ddT, "Enter", false, false);
+    let _ = testerSettleAnims(ddT);
+    assert(@subHits == 1);
+    assert(get(ddOpen) == false);
+    assert(testerActiveLayerCount(ddT) == 0);
+
+    // 4. ContextMenu viewport clamping & activation
+    let cmCtrl = contextMenuController();
+    let cmHits = cell 0;
+    let cmT = testerNewDsl(400.0, 300.0, () ->
+        carafe.dsl.col([
+            contextMenuTarget(cmCtrl, carafe.dsl.emptyBox() |> width(200.0) |> height(100.0) |> testId("cm-area")),
+            intoView(contextMenu(cmCtrl, [
+                menuItem("Copy", () -> { cmHits <- @cmHits + 1 }) |> menuTestId("cm-copy"),
+            ]) |> contextMenuWidth(200.0)),
+        ]) |> fill
+    );
+    let _ = testerStep(cmT);
+    // Open near bottom-right corner; must clamp cleanly inside 400x300 viewport
+    openContextMenu(cmCtrl, 390.0, 290.0);
+    let _ = testerSettleAnims(cmT);
+    assert(match testerFindTag(cmT, "ui-contextmenu-panel") { Some(_) -> true, None -> false });
+    let cmBounds = testerBounds(cmT, "ui-contextmenu-panel");
+    assert(cmBounds.x >= 0.0 && cmBounds.x + cmBounds.w <= 400.1);
+    assert(cmBounds.y >= 0.0 && cmBounds.y + cmBounds.h <= 300.1);
+    assert(testerClickTag(cmT, "cm-copy"));
+    let _ = testerSettleAnims(cmT);
+    assert(@cmHits == 1);
+    assert(!get(contextMenuOpenSignal(cmCtrl)));
+
+    // 5. Tooltip delayed hover & timer cancellation
+    let ttT = testerNewDsl(480.0, 320.0, () ->
+        carafe.dsl.col([
+            intoView(
+                tooltip(
+                    "Helpful hint",
+                    carafe.dsl.emptyBox() |> width(80.0) |> height(30.0) |> testId("tt-trigger")
+                ) |> tooltipDelayMs(250) |> tooltipPlacement(TooltipBottom) |> tooltipTestId("tt-tip")
+            ),
+        ]) |> fill |> pad(40.0)
+    );
+    let _ = testerStep(ttT);
+    let tr = testerBounds(ttT, "tt-trigger");
+    testerMoveTo(ttT, tr.x + tr.w * 0.5, tr.y + tr.h * 0.5);
+    testerAdvanceMs(ttT, 100);
+    assert(match testerFindTag(ttT, "tt-tip") { None -> true, Some(_) -> false });
+    // Leave before delay cancels pending show
+    testerMoveTo(ttT, 2.0, 2.0);
+    testerAdvanceMs(ttT, 300);
+    assert(match testerFindTag(ttT, "tt-tip") { None -> true, Some(_) -> false });
+    // Hover again and wait past delay -> tooltip appears!
+    testerMoveTo(ttT, tr.x + tr.w * 0.5, tr.y + tr.h * 0.5);
+    testerAdvanceMs(ttT, 320);
+    let _ = testerSettleAnims(ttT);
+    assert(testerHasDrawnText(ttT, "Helpful hint"));
+    // Leave -> hides cleanly
+    testerMoveTo(ttT, 2.0, 2.0);
+    let _ = testerSettleAnims(ttT);
+    assert(match testerFindTag(ttT, "tt-tip") { None -> true, Some(_) -> false });
+
+    printLn("[PASS] carafe_components.overlay (Dialog, AlertDialog, DropdownMenu roving/submenu, ContextMenu clamp, Tooltip delay)")
+}
+
 def main(): Void = {
     testGenericTabsAndForm();
     testVectorIcons();
@@ -1089,5 +1507,8 @@ def main(): Void = {
     testThemeAndModernUiKit();
     testExtraUiControls();
     testOverlayHelpersAndBridge();
+    testA11yAndRovingNavigation();
+    testFeedbackQuartet();
+    testDialogsMenusAndTooltips();
     printLn("ALL carafe_components tests passed.")
 }

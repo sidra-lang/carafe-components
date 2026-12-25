@@ -1,0 +1,741 @@
+// Carafe Components Layer 6 (`carafe_components.feedback`):
+// Minimal flat feedback components quartet:
+//   - `Progress` (linear bar + circular ring, determinate & indeterminate)
+//   - `Spinner` (thin-ring loading indicator, sm / md / lg)
+//   - `Skeleton` (block / line / circle / multi-line placeholder, solid opacity pulse, zero gradients)
+//   - `Alert` / `Banner` (inline info / success / warning / danger strip with icon, body, action, dismiss)
+//
+// Zero host FFI; zero L3 / CPS promotion; zero gradients; zero shadows on flat content;
+// Spec-First `verified def` kernels for progress clamping and integer percentage arithmetic.
+
+use std.option.{Option, Some, None}
+use std.control.{(|>)}
+use std.math.{sin, cos, pi, isFinite}
+use std.str.{intToStr}
+use carafe.geom.{Rect, rect, edgesZero, maxFloat, minFloat, clampFloat}
+use carafe.color.{Color, transparent, withAlpha}
+use carafe.reactive.Env
+use carafe.signal.{Signal, Live, signal, get, peek, setEq, bindLive, withOwner, (:=)}
+use carafe.anim.{Linear, LoopRepeat, LoopPingPong, easeOut, animLoopFps, getAnim, reducedMotion}
+use carafe.paint.{Painter, drawQuad, drawLine}
+use carafe.tree.{TreeNode, NodeIcon, nodeEnsureOwner, nodeOpacity, nodeIsLayer, setNodeOpacity, setNodeCustomPaint, setNodeCustomPaintCacheable, markNodePaintDirty, markLayerTransformDirty}
+use carafe.view.{
+    View, withNode,
+    fillW, growW, width, height, minHeight, padXY, padTRBL, gap,
+    alignMid, alignStretch, justifyMid, clip,
+    opacity, bg, border, borderTRBL, radius,
+    size, lineHeight, weight, tabularNums, wrap, maxLines, ink,
+    ariaLabel, testId
+}
+use carafe.dsl.{Build, empty, emptyBox, col, row, text, when, buildList, emit}
+use carafe.motion.{transitionSpec, crossfadeReveal}
+use carafe_components.theme.{T, Theme, useTheme, tok}
+use carafe_components.icon.{
+    IconSpec, iconSize, iconInfo, iconCheckCircle, iconAlertCircle, iconClose
+}
+use carafe_components.a11y.{ariaRole, ariaBusy}
+use carafe_components.ui.{
+    IntoView, intoView, SizeTarget, ControlSize, SizeSm, SizeMd, SizeLg, sm, md, lg,
+    button, iconButton, ghost, ariaLabelOf
+}
+
+// ============================================================================
+// Spec-First Verified Progress & Geometry Kernels
+// ============================================================================
+
+/// Clamp a progress value into the finite unit ratio `[0.0, 1.0]`.
+/// Non-positive `maxV` or non-finite inputs safely yield `0.0`.
+pub verified def progressClampRatio(value: Float, maxV: Float): Float
+    ensures r -> isFinite(r) && r >= 0.0 && r <= 1.0
+        && (!(isFinite(maxV)) || maxV <= 0.0 ==> r == 0.0)
+        && (!(isFinite(value)) ==> r == 0.0)
+        && (isFinite(maxV) && maxV > 0.0 && isFinite(value) && value <= 0.0 ==> r == 0.0)
+        && (isFinite(maxV) && maxV > 0.0 && isFinite(value) && value >= maxV ==> r == 1.0)
+= if (!(isFinite(maxV)) || maxV <= 0.0 || !(isFinite(value))) {
+    0.0
+  } else if (value <= 0.0) {
+    0.0
+  } else if (value >= maxV) {
+    1.0
+  } else {
+    let raw = value / maxV;
+    if (!(isFinite(raw)) || raw <= 0.0) 0.0
+    else if (raw >= 1.0) 1.0
+    else raw
+  }
+
+/// Compute clamped integer percentage in `[0, 100]` from `(value, maxV)` with zero 64-bit overflow.
+pub verified def progressPercentInt(value: Int, maxV: Int): Int
+    requires maxV >= 0 && maxV <= 1000000000
+    ensures p -> p >= 0 && p <= 100
+        && (maxV == 0 ==> p == 0)
+        && (maxV > 0 && value <= 0 ==> p == 0)
+        && (maxV > 0 && value >= maxV ==> p == 100)
+= if (maxV <= 0 || value <= 0) 0
+  else if (value >= maxV) 100
+  else (value * 100) / maxV
+
+/// Compute rounded display percentage `[0, 100]` from a sanitized ratio `r` in `[0.0, 1.0]`.
+pub def progressRatioToPercent(r: Float): Int = {
+    let c = progressClampRatio(r, 1.0);
+    let p = floatToInt(c * 100.0 + 0.5);
+    if (p < 0) 0 else if (p > 100) 100 else p
+}
+
+/// Compute sanitized indeterminate segment start/end bounds in `[0, trackW]`.
+/// Keeps a crisp fixed-fraction window sweeping monotonically from left to right.
+pub verified def progressIndeterminateSpanInt(phasePermille: Int, trackW: Int, segRatioPermille: Int): (Int, Int)
+    requires trackW >= 0 && trackW <= 100000
+        && segRatioPermille >= 1 && segRatioPermille <= 1000
+        && phasePermille >= 0 && phasePermille <= 1000
+    ensures r -> match r { (lo, hi) -> lo >= 0 && hi >= lo && hi <= trackW }
+= {
+    let segW = (trackW * segRatioPermille) / 1000;
+    let totalTravel = trackW + segW;
+    let head = (totalTravel * phasePermille) / 1000;
+    let rawLo = head - segW;
+    let lo = if (rawLo < 0) 0 else if (rawLo > trackW) trackW else rawLo;
+    let hi = if (head < 0) 0 else if (head > trackW) trackW else head;
+    if (hi < lo) (lo, lo) else (lo, hi)
+}
+
+/// Draw a smooth circular arc using thin `drawLine` segments (zero gradients, zero `OP_IMAGE`, zero atlas thrash).
+def drawThinArc(
+    p: Painter,
+    cx: Float,
+    cy: Float,
+    r: Float,
+    startRad: Float,
+    sweepRad: Float,
+    thickness: Float,
+    color: Color,
+    segments: Int
+): Void = {
+    if (r > 0.5 && sweepRad > 0.001 && segments > 0) {
+        let step = sweepRad / intToFloat(segments);
+        let i = cell 0;
+        let prevX = cell (cx + r * cos(startRad));
+        let prevY = cell (cy + r * sin(startRad));
+        while (@i < segments) {
+            let a = startRad + step * intToFloat(@i + 1);
+            let nx = cx + r * cos(a);
+            let ny = cy + r * sin(a);
+            drawLine(p, @prevX, @prevY, nx, ny, thickness, color);
+            prevX <- nx;
+            prevY <- ny;
+            i <- @i + 1
+        }
+    }
+}
+
+def dslCanvas(draw: (Painter, Rect) -> Void): View / Build = {
+    let v = emptyBox();
+    withNode(v, (n: TreeNode) -> {
+        setNodeCustomPaint(n, Some(draw));
+        setNodeCustomPaintCacheable(n, false);
+        markNodePaintDirty(v.tree, v.id)
+    })
+}
+
+def iconDsl(spec: IconSpec): View / Build = {
+    let v = emptyBox() |> width(16.0) |> height(16.0);
+    withNode(v, (n: TreeNode) -> {
+        carafe.tree.setNodeIcon(n, NodeIcon {
+            ..carafe.tree.nodeIcon(n),
+            hasIcon: true,
+            path: spec.path,
+            viewBox: spec.viewBox,
+            strokeWidth: spec.strokeWidth,
+            flags: spec.flags,
+        });
+        markNodePaintDirty(v.tree, v.id)
+    })
+}
+
+def pulseOpacityMod(alphaFn: () -> Float): View -> View = (v: View) -> withNode(v, n ->
+    withOwner(nodeEnsureOwner(n), () -> bindLive(alphaFn, raw -> {
+        let a = clampFloat(0.0, 1.0, raw);
+        if (nodeOpacity(n) != a) {
+            setNodeOpacity(n, a);
+            if (nodeIsLayer(n)) {
+                markLayerTransformDirty(v.tree, v.id)
+            } else {
+                markNodePaintDirty(v.tree, v.id)
+            }
+        }
+    }))
+)
+
+// ============================================================================
+// 1. Progress (Linear Bar & Circular Ring, Determinate & Indeterminate)
+// ============================================================================
+
+/// Visual form of `Progress`.
+pub data ProgressVariant {
+    ProgressLinear,
+    ProgressRing,
+} : Eq
+
+/// Semantic color tone for `Progress`.
+pub data ProgressTone {
+    ProgressAccent,
+    ProgressNeutral,
+    ProgressSuccess,
+    ProgressWarning,
+    ProgressDanger,
+} : Eq
+
+/// Pipeable builder spec for `progress`.
+pub data ProgressSpec {
+    valueFn: () -> Float,
+    maxVal: Float,
+    variant: ProgressVariant,
+    tone: ProgressTone,
+    ctrlSize: ControlSize,
+    indeterminateFn: () -> Bool,
+    showLabel: Bool,
+    labelText: String,
+    customTrackH: Option Float,
+    customRingPx: Option Float,
+    customStroke: Option Float,
+    tid: String,
+}
+
+/// Construct a reactive linear `progress` bar (`progress(() -> get(pct)) |> progressMax(100.0) |> intoView`).
+pub def progress(valueFn: () -> Float): ProgressSpec = ProgressSpec {
+    valueFn: valueFn,
+    maxVal: 100.0,
+    variant: ProgressLinear,
+    tone: ProgressAccent,
+    ctrlSize: SizeMd,
+    indeterminateFn: () -> false,
+    showLabel: false,
+    labelText: "",
+    customTrackH: None,
+    customRingPx: None,
+    customStroke: None,
+    tid: "",
+}
+
+/// Construct a static-value `progress` bar.
+pub def progressVal(value: Float): ProgressSpec = progress(() -> value)
+
+/// Construct an indeterminate `progress` bar (smooth sliding segment / spinning ring).
+pub def progressIndeterminate(): ProgressSpec =
+    ProgressSpec { ..progress(() -> 0.0), indeterminateFn: () -> true }
+
+pub def progressMax(m: Float): ProgressSpec -> ProgressSpec = sp -> ProgressSpec { ..sp, maxVal: m }
+pub def progressTone(t: ProgressTone): ProgressSpec -> ProgressSpec = sp -> ProgressSpec { ..sp, tone: t }
+pub def progressLinear(sp: ProgressSpec): ProgressSpec = ProgressSpec { ..sp, variant: ProgressLinear }
+pub def progressRing(sp: ProgressSpec): ProgressSpec = ProgressSpec { ..sp, variant: ProgressRing }
+pub def progressIndeterminateWhen(flag: () -> Bool): ProgressSpec -> ProgressSpec = sp -> ProgressSpec { ..sp, indeterminateFn: flag }
+pub def progressShowLabel(sp: ProgressSpec): ProgressSpec = ProgressSpec { ..sp, showLabel: true }
+pub def progressLabel(s: String): ProgressSpec -> ProgressSpec = sp -> ProgressSpec { ..sp, labelText: s }
+pub def progressTrackHeight(h: Float): ProgressSpec -> ProgressSpec = sp -> ProgressSpec { ..sp, customTrackH: Some(h) }
+pub def progressRingPx(px: Float): ProgressSpec -> ProgressSpec = sp -> ProgressSpec { ..sp, customRingPx: Some(px) }
+pub def progressStroke(sw: Float): ProgressSpec -> ProgressSpec = sp -> ProgressSpec { ..sp, customStroke: Some(sw) }
+pub def progressTestId(tid: String): ProgressSpec -> ProgressSpec = sp -> ProgressSpec { ..sp, tid: tid }
+
+instance SizeTarget ProgressSpec {
+    def withSize(sp: ProgressSpec, sz: ControlSize): ProgressSpec = ProgressSpec { ..sp, ctrlSize: sz }
+}
+
+def progressFillColor(th: Theme, tone: ProgressTone): Color = match tone {
+    ProgressAccent -> th.colors.accent,
+    ProgressNeutral -> th.colors.ink,
+    ProgressSuccess -> th.colors.success,
+    ProgressWarning -> th.surfaces.warning,
+    ProgressDanger -> th.colors.danger,
+}
+
+def progressTrackHOf(sp: ProgressSpec): Float = match sp.customTrackH {
+    Some(h) -> maxFloat(2.0, h),
+    None -> match sp.ctrlSize { SizeSm -> 4.0, SizeMd -> 6.0, SizeLg -> 8.0 },
+}
+
+def progressRingPxOf(sp: ProgressSpec): Float = match sp.customRingPx {
+    Some(px) -> maxFloat(12.0, px),
+    None -> match sp.ctrlSize { SizeSm -> 20.0, SizeMd -> 28.0, SizeLg -> 40.0 },
+}
+
+def progressStrokeOf(sp: ProgressSpec): Float = match sp.customStroke {
+    Some(sw) -> maxFloat(1.0, sw),
+    None -> match sp.ctrlSize { SizeSm -> 2.0, SizeMd -> 2.5, SizeLg -> 3.0 },
+}
+
+instance IntoView ProgressSpec {
+    def intoView(sp: ProgressSpec): View / {Build, Env} = {
+        let th0 = useTheme();
+        let phase = animLoopFps(
+            () -> (sp.indeterminateFn)() && !(reducedMotion()),
+            1150.0,
+            LoopRepeat,
+            Linear,
+            60.0
+        );
+        let pctLabel = () ->
+            if ((sp.indeterminateFn)()) "…"
+            else intToStr(progressRatioToPercent(progressClampRatio((sp.valueFn)(), sp.maxVal))) + "%";
+        let accessibleBase = if (strLen(sp.labelText) > 0) sp.labelText else "Progress";
+        let core = match sp.variant {
+            ProgressLinear -> {
+                let th = progressTrackHOf(sp);
+                let track = dslCanvas((p: Painter, inner: Rect) -> {
+                    let curTh = useTheme();
+                    let rad = minFloat(inner.h * 0.5, 999.0);
+                    drawQuad(p, inner, curTh.colors.surfaceAlt, transparent(), edgesZero(), rad);
+                    let fg = progressFillColor(curTh, sp.tone);
+                    if ((sp.indeterminateFn)()) {
+                        let tw = maxFloat(0.0, inner.w);
+                        let twInt = floatToInt(tw);
+                        let ph = if (reducedMotion()) 0.35 else clampFloat(0.0, 1.0, getAnim(phase));
+                        let phInt = floatToInt(ph * 1000.0);
+                        let safePh = if (phInt < 0) 0 else if (phInt > 1000) 1000 else phInt;
+                        let safeTw = if (twInt < 0) 0 else if (twInt > 100000) 100000 else twInt;
+                        let (loI, hiI) = progressIndeterminateSpanInt(safePh, safeTw, 320);
+                        let segW = intToFloat(hiI - loI);
+                        if (segW > 0.5) {
+                            drawQuad(
+                                p,
+                                rect(inner.x + intToFloat(loI), inner.y, segW, inner.h),
+                                fg,
+                                transparent(),
+                                edgesZero(),
+                                rad
+                            )
+                        }
+                    } else {
+                        let r = progressClampRatio((sp.valueFn)(), sp.maxVal);
+                        let fw = inner.w * r;
+                        if (fw > 0.5) {
+                            drawQuad(p, rect(inner.x, inner.y, fw, inner.h), fg, transparent(), edgesZero(), rad)
+                        }
+                    }
+                }) |> fillW |> height(th) |> clip;
+                let withLbl = if (sp.showLabel || strLen(sp.labelText) > 0) {
+                    col([
+                        row([
+                            if (strLen(sp.labelText) > 0)
+                                text(sp.labelText) |> maxLines(1) |> size(T.fontSm) |> ink(T.inkMuted)
+                            else empty(),
+                            if (sp.showLabel)
+                                text(pctLabel) |> maxLines(1) |> size(T.fontXs) |> tabularNums |> ink(T.inkSubtle)
+                            else empty(),
+                        ]) |> fillW |> gap(8.0) |> alignMid,
+                        track,
+                    ]) |> fillW |> gap(6.0) |> alignStretch
+                } else track;
+                let _ = th0;
+                withLbl
+            },
+            ProgressRing -> {
+                let d = progressRingPxOf(sp);
+                let sw = progressStrokeOf(sp);
+                let ring = dslCanvas((p: Painter, inner: Rect) -> {
+                    let curTh = useTheme();
+                    let cx = inner.x + inner.w * 0.5;
+                    let cy = inner.y + inner.h * 0.5;
+                    let rad = maxFloat(1.0, minFloat(inner.w, inner.h) * 0.5 - sw * 0.5 - 0.5);
+                    let twoPi = pi() * 2.0;
+                    drawThinArc(p, cx, cy, rad, 0.0, twoPi, sw, curTh.colors.surfaceAlt, 36);
+                    let fg = progressFillColor(curTh, sp.tone);
+                    if ((sp.indeterminateFn)()) {
+                        let start = if (reducedMotion()) 0.0 - pi() * 0.5 else getAnim(phase) * twoPi - pi() * 0.5;
+                        drawThinArc(p, cx, cy, rad, start, twoPi * 0.30, sw, fg, 18)
+                    } else {
+                        let r = progressClampRatio((sp.valueFn)(), sp.maxVal);
+                        if (r > 0.001) {
+                            let segs = if (r > 0.66) 36 else if (r > 0.33) 24 else 16;
+                            drawThinArc(p, cx, cy, rad, 0.0 - pi() * 0.5, twoPi * r, sw, fg, segs)
+                        }
+                    }
+                }) |> width(d) |> height(d);
+                if (sp.showLabel || strLen(sp.labelText) > 0) {
+                    row([
+                        ring,
+                        if (sp.showLabel)
+                            text(pctLabel) |> maxLines(1) |> size(T.fontSm) |> tabularNums |> ink(T.ink)
+                        else empty(),
+                        if (strLen(sp.labelText) > 0)
+                            text(sp.labelText) |> maxLines(1) |> size(T.fontSm) |> ink(T.inkMuted)
+                        else empty(),
+                    ]) |> gap(8.0) |> alignMid
+                } else ring
+            },
+        };
+        let repainted = withNode(core, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () -> {
+            bindLive(() -> ((sp.valueFn)(), (sp.indeterminateFn)(), getAnim(phase)), _ ->
+                markNodePaintDirty(core.tree, core.id)
+            )
+        }));
+        let ariaV = repainted |> ariaLabel(accessibleBase) |> ariaRole("progressbar") |> ariaBusy(sp.indeterminateFn);
+        if (strLen(sp.tid) > 0) ariaV |> testId(sp.tid) else ariaV
+    }
+}
+
+// ============================================================================
+// 2. Spinner (Minimal Thin-Ring Loading Indicator)
+// ============================================================================
+
+/// Pipeable builder spec for `spinner`.
+pub data SpinnerSpec {
+    ctrlSize: ControlSize,
+    customColor: Option Color,
+    customStroke: Option Float,
+    label: String,
+    tid: String,
+}
+
+/// Construct a minimal thin-ring `spinner` (`spinner() |> sm |> intoView`).
+pub def spinner(): SpinnerSpec = SpinnerSpec {
+    ctrlSize: SizeMd,
+    customColor: None,
+    customStroke: None,
+    label: "Loading",
+    tid: "",
+}
+
+pub def spinnerColor(c: Color): SpinnerSpec -> SpinnerSpec = sp -> SpinnerSpec { ..sp, customColor: Some(c) }
+pub def spinnerStroke(sw: Float): SpinnerSpec -> SpinnerSpec = sp -> SpinnerSpec { ..sp, customStroke: Some(sw) }
+pub def spinnerLabel(s: String): SpinnerSpec -> SpinnerSpec = sp -> SpinnerSpec { ..sp, label: s }
+pub def spinnerTestId(tid: String): SpinnerSpec -> SpinnerSpec = sp -> SpinnerSpec { ..sp, tid: tid }
+
+instance SizeTarget SpinnerSpec {
+    def withSize(sp: SpinnerSpec, sz: ControlSize): SpinnerSpec = SpinnerSpec { ..sp, ctrlSize: sz }
+}
+
+def spinnerPxOf(sz: ControlSize): Float = match sz {
+    SizeSm -> 14.0,
+    SizeMd -> 18.0,
+    SizeLg -> 26.0,
+}
+
+def spinnerStrokeOf(sp: SpinnerSpec): Float = match sp.customStroke {
+    Some(sw) -> maxFloat(1.0, sw),
+    None -> match sp.ctrlSize { SizeSm -> 1.5, SizeMd -> 1.75, SizeLg -> 2.25 },
+}
+
+instance IntoView SpinnerSpec {
+    def intoView(sp: SpinnerSpec): View / {Build, Env} = {
+        let d = spinnerPxOf(sp.ctrlSize);
+        let sw = spinnerStrokeOf(sp);
+        let phase = animLoopFps(() -> !(reducedMotion()), 900.0, LoopRepeat, Linear, 60.0);
+        let v0 = dslCanvas((p: Painter, inner: Rect) -> {
+            let curTh = useTheme();
+            let cx = inner.x + inner.w * 0.5;
+            let cy = inner.y + inner.h * 0.5;
+            let rad = maxFloat(1.0, minFloat(inner.w, inner.h) * 0.5 - sw * 0.5 - 0.5);
+            let twoPi = pi() * 2.0;
+            let trackCol = withAlpha(curTh.colors.inkSubtle, 52);
+            let arcCol = match sp.customColor { Some(c) -> c, None -> curTh.colors.inkMuted };
+            drawThinArc(p, cx, cy, rad, 0.0, twoPi, sw, trackCol, 28);
+            let start = if (reducedMotion()) 0.0 - pi() * 0.5 else getAnim(phase) * twoPi - pi() * 0.5;
+            drawThinArc(p, cx, cy, rad, start, twoPi * 0.28, sw, arcCol, 14)
+        }) |> width(d) |> height(d);
+        let v1 = withNode(v0, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () ->
+            bindLive(() -> getAnim(phase), _ -> markNodePaintDirty(v0.tree, v0.id))
+        ));
+        let v2 = v1 |> ariaLabel(sp.label) |> ariaRole("status") |> ariaBusy(true);
+        if (strLen(sp.tid) > 0) v2 |> testId(sp.tid) else v2
+    }
+}
+
+// ============================================================================
+// 3. Skeleton (Minimal Block / Line / Circle Placeholder — Zero Gradients)
+// ============================================================================
+
+/// Shape preset for `skeleton`.
+pub data SkeletonShape {
+    SkeletonBlock,
+    SkeletonLine,
+    SkeletonCircle,
+} : Eq
+
+/// Pipeable builder spec for `skeleton`.
+pub data SkeletonSpec {
+    shape: SkeletonShape,
+    w: Float,
+    h: Float,
+    isFillW: Bool,
+    customRadius: Option Float,
+    animated: Bool,
+    tid: String,
+}
+
+/// Construct a rectangular block `skeleton` placeholder (`skeleton(160.0, 20.0) |> intoView`).
+pub def skeleton(w: Float, h: Float): SkeletonSpec = SkeletonSpec {
+    shape: SkeletonBlock,
+    w: maxFloat(0.0, w),
+    h: maxFloat(0.0, h),
+    isFillW: false,
+    customRadius: None,
+    animated: true,
+    tid: "",
+}
+
+/// Construct a single text-line `skeletonLine` placeholder (`12px` tall).
+pub def skeletonLine(w: Float): SkeletonSpec = SkeletonSpec {
+    shape: SkeletonLine,
+    w: maxFloat(0.0, w),
+    h: 12.0,
+    isFillW: false,
+    customRadius: None,
+    animated: true,
+    tid: "",
+}
+
+/// Construct a circular `skeletonCircle` avatar/icon placeholder.
+pub def skeletonCircle(diameter: Float): SkeletonSpec = {
+    let d = maxFloat(0.0, diameter);
+    SkeletonSpec {
+        shape: SkeletonCircle,
+        w: d,
+        h: d,
+        isFillW: false,
+        customRadius: Some(d * 0.5),
+        animated: true,
+        tid: "",
+    }
+}
+
+pub def skeletonFillW(sp: SkeletonSpec): SkeletonSpec = SkeletonSpec { ..sp, isFillW: true }
+pub def skeletonRadius(r: Float): SkeletonSpec -> SkeletonSpec = sp -> SkeletonSpec { ..sp, customRadius: Some(maxFloat(0.0, r)) }
+pub def skeletonAnimated(flag: Bool): SkeletonSpec -> SkeletonSpec = sp -> SkeletonSpec { ..sp, animated: flag }
+pub def skeletonTestId(tid: String): SkeletonSpec -> SkeletonSpec = sp -> SkeletonSpec { ..sp, tid: tid }
+
+instance IntoView SkeletonSpec {
+    def intoView(sp: SkeletonSpec): View / {Build, Env} = {
+        let pulse = animLoopFps(
+            () -> sp.animated && !(reducedMotion()),
+            900.0,
+            LoopPingPong,
+            Linear,
+            30.0
+        );
+        let radTok = tok(th -> match sp.customRadius {
+            Some(r) -> r,
+            None -> match sp.shape {
+                SkeletonCircle -> sp.h * 0.5,
+                SkeletonLine -> th.metrics.radiusSm * 0.75,
+                SkeletonBlock -> th.metrics.radiusSm,
+            },
+        });
+        let base = emptyBox() |> height(sp.h) |> bg(T.surfaceSubtle) |> radius(radTok);
+        let sized = if (sp.isFillW) base |> fillW else base |> width(sp.w);
+        let pulsed = if (sp.animated) {
+            sized |> pulseOpacityMod(() ->
+                if (reducedMotion()) 0.82 else 0.52 + 0.44 * clampFloat(0.0, 1.0, getAnim(pulse))
+            )
+        } else sized;
+        if (strLen(sp.tid) > 0) pulsed |> testId(sp.tid) else pulsed
+    }
+}
+
+/// Convenience multi-line text `skeletonLines` stack (last line intentionally shorter for natural rhythm).
+pub def skeletonLines(count: Int): View / {Build, Env} = {
+    let n = if (count < 1) 1 else count;
+    let kids = buildList(() -> {
+        let i = cell 0;
+        while (@i < n) {
+            let idx = @i;
+            let isLast = n > 1 && idx == n - 1;
+            let ln = if (isLast) {
+                row([
+                    intoView(skeletonLine(0.0) |> skeletonFillW),
+                ]) |> padTRBL(0.0, 72.0, 0.0, 0.0) |> fillW
+            } else {
+                intoView(skeletonLine(0.0) |> skeletonFillW)
+            };
+            emit(ln);
+            i <- idx + 1
+        }
+    });
+    col(kids) |> fillW |> gap(8.0) |> alignStretch |> testId("ui-skeleton-lines")
+}
+
+// ============================================================================
+// 4. Alert / Banner (Inline Info / Success / Warning / Danger Strip)
+// ============================================================================
+
+/// Semantic tone for `alert` and `banner`.
+pub data AlertTone {
+    AlertInfo,
+    AlertSuccess,
+    AlertWarning,
+    AlertDanger,
+} : Eq
+
+/// Pipeable builder spec for `alert` and `banner`.
+pub data AlertSpec {
+    titleFn: () -> String,
+    descFn: () -> String,
+    tone: AlertTone,
+    isBanner: Bool,
+    showIcon: Bool,
+    customIcon: Option IconSpec,
+    actionLabelOpt: Option String,
+    actionFnOpt: Option (() -> Void),
+    actionViewOpt: Option (() -> View / {Build, Env}),
+    onDismissOpt: Option (() -> Void),
+    openSigOpt: Option (Signal Bool),
+    tid: String,
+}
+
+/// Construct an inline `alert` strip with optional icon, description, action, and dismiss button.
+pub def alert(title: String): AlertSpec = alertDyn(() -> title)
+
+/// Construct a reactive-title inline `alert` strip.
+pub def alertDyn(titleFn: () -> String): AlertSpec = AlertSpec {
+    titleFn: titleFn,
+    descFn: () -> "",
+    tone: AlertInfo,
+    isBanner: false,
+    showIcon: true,
+    customIcon: None,
+    actionLabelOpt: None,
+    actionFnOpt: None,
+    actionViewOpt: None,
+    onDismissOpt: None,
+    openSigOpt: None,
+    tid: "",
+}
+
+/// Construct a full-width top/inline `banner` strip (zero rounding, crisp bottom hairline).
+pub def banner(title: String): AlertSpec =
+    AlertSpec { ..alert(title), isBanner: true }
+
+pub def alertTone(t: AlertTone): AlertSpec -> AlertSpec = sp -> AlertSpec { ..sp, tone: t }
+pub def alertInfo(sp: AlertSpec): AlertSpec = AlertSpec { ..sp, tone: AlertInfo }
+pub def alertSuccess(sp: AlertSpec): AlertSpec = AlertSpec { ..sp, tone: AlertSuccess }
+pub def alertWarning(sp: AlertSpec): AlertSpec = AlertSpec { ..sp, tone: AlertWarning }
+pub def alertDanger(sp: AlertSpec): AlertSpec = AlertSpec { ..sp, tone: AlertDanger }
+pub def alertDescription(s: String): AlertSpec -> AlertSpec = sp -> AlertSpec { ..sp, descFn: () -> s }
+pub def alertDescriptionDyn(fn: () -> String): AlertSpec -> AlertSpec = sp -> AlertSpec { ..sp, descFn: fn }
+pub def alertIcon(ic: IconSpec): AlertSpec -> AlertSpec = sp -> AlertSpec { ..sp, showIcon: true, customIcon: Some(ic) }
+pub def alertHideIcon(sp: AlertSpec): AlertSpec = AlertSpec { ..sp, showIcon: false }
+pub def alertAction(label: String, onPress: () -> Void): AlertSpec -> AlertSpec = sp -> AlertSpec {
+    ..sp, actionLabelOpt: Some(label), actionFnOpt: Some(onPress)
+}
+pub def alertActionView(render: () -> View / {Build, Env}): AlertSpec -> AlertSpec = sp -> AlertSpec {
+    ..sp, actionViewOpt: Some(render)
+}
+pub def alertDismissible(onClose: () -> Void): AlertSpec -> AlertSpec = sp -> AlertSpec {
+    ..sp, onDismissOpt: Some(onClose)
+}
+pub def alertOpen(sig: Signal Bool): AlertSpec -> AlertSpec = sp -> AlertSpec {
+    ..sp, openSigOpt: Some(sig)
+}
+pub def alertTestId(tid: String): AlertSpec -> AlertSpec = sp -> AlertSpec { ..sp, tid: tid }
+
+def alertAccentColor(th: Theme, tone: AlertTone): Color = match tone {
+    AlertInfo -> th.colors.accent,
+    AlertSuccess -> th.colors.success,
+    AlertWarning -> th.surfaces.warning,
+    AlertDanger -> th.colors.danger,
+}
+
+def alertBgColor(th: Theme, tone: AlertTone): Color = match tone {
+    AlertInfo -> th.colors.accentSoft,
+    AlertSuccess -> th.surfaces.successSoft,
+    AlertWarning -> th.surfaces.warningSoft,
+    AlertDanger -> th.surfaces.dangerSoft,
+}
+
+def alertDefaultIcon(tone: AlertTone): IconSpec = match tone {
+    AlertInfo -> iconInfo(),
+    AlertSuccess -> iconCheckCircle(),
+    AlertWarning -> iconAlertCircle(),
+    AlertDanger -> iconAlertCircle(),
+}
+
+def alertBorderColor(th: Theme, tone: AlertTone): Color = match tone {
+    AlertInfo -> th.colors.accent,
+    AlertSuccess -> th.colors.success,
+    AlertWarning -> th.surfaces.warning,
+    AlertDanger -> th.surfaces.dangerBorder,
+}
+
+instance IntoView AlertSpec {
+    def intoView(sp: AlertSpec): View / {Build, Env} = {
+        let accentTok = tok(th -> alertAccentColor(th, sp.tone));
+        let bgTok = tok(th -> alertBgColor(th, sp.tone));
+        let borderTok = tok(th -> if (sp.isBanner) alertBorderColor(th, sp.tone) else alertAccentColor(th, sp.tone));
+        let buildStrip = () -> {
+            let icView = if (sp.showIcon) {
+                let spec = match sp.customIcon { Some(c) -> c, None -> alertDefaultIcon(sp.tone) };
+                row([iconDsl(spec) |> iconSize(16.0) |> ink(accentTok)]) |> padTRBL(2.0, 0.0, 0.0, 0.0) |> alignMid
+            } else empty();
+            let actView = match sp.actionViewOpt {
+                Some(r) -> row([r()]) |> padTRBL(4.0, 0.0, 0.0, 0.0) |> alignMid,
+                None -> match sp.actionLabelOpt {
+                    Some(lbl) -> {
+                        let cb = match sp.actionFnOpt { Some(f) -> f, None -> () -> () };
+                        row([intoView(button(lbl, cb) |> sm |> ghost)]) |> padTRBL(2.0, 0.0, 0.0, 0.0) |> alignMid
+                    },
+                    None -> empty(),
+                },
+            };
+            let dismissView = match sp.onDismissOpt {
+                Some(cb) ->
+                    intoView(
+                        iconButton(iconClose(), () -> {
+                            match sp.openSigOpt {
+                                Some(sig) -> { let _ = setEq(sig, false); () },
+                                None -> (),
+                            };
+                            cb()
+                        }) |> ghost |> sm |> ariaLabelOf("Dismiss")
+                    ) |> testId(if (strLen(sp.tid) > 0) sp.tid + "-dismiss" else "ui-alert-dismiss"),
+                None -> match sp.openSigOpt {
+                    Some(sig) ->
+                        intoView(
+                            iconButton(iconClose(), () -> { let _ = setEq(sig, false); () })
+                                |> ghost |> sm |> ariaLabelOf("Dismiss")
+                        ) |> testId(if (strLen(sp.tid) > 0) sp.tid + "-dismiss" else "ui-alert-dismiss"),
+                    None -> empty(),
+                },
+            };
+            let roleName = match sp.tone {
+                AlertDanger -> "alert",
+                AlertWarning -> "alert",
+                _ -> "status",
+            };
+            let strip = row([
+                icView,
+                col([
+                    text(sp.titleFn) |> fillW |> wrap |> size(T.fontMd) |> weight(600) |> ink(T.ink),
+                    when(() -> strLen(sp.descFn()) > 0, () ->
+                        text(sp.descFn) |> fillW |> wrap |> size(T.fontSm) |> lineHeight(T.lineHeight) |> ink(T.inkMuted)
+                    ),
+                    actView,
+                ]) |> growW(1.0) |> gap(3.0) |> alignStretch,
+                dismissView,
+            ])
+                |> fillW
+                |> padXY(if (sp.isBanner) 16.0 else 14.0, if (sp.isBanner) 10.0 else 12.0)
+                |> gap(10.0)
+                |> alignMid
+                |> bg(bgTok)
+                |> borderTRBL(
+                    0.0,
+                    0.0,
+                    if (sp.isBanner) 1.0 else 0.0,
+                    if (sp.isBanner) 0.0 else 2.5,
+                    borderTok
+                )
+                |> radius(tok(th -> if (sp.isBanner) 0.0 else th.metrics.radiusMd))
+                |> ariaRole(roleName);
+            if (strLen(sp.tid) > 0) strip |> testId(sp.tid) else strip
+        };
+        match sp.openSigOpt {
+            Some(sig) ->
+                crossfadeReveal(
+                    sig,
+                    transitionSpec(easeOut(160.0), easeOut(120.0)),
+                    () -> empty(),
+                    buildStrip
+                ) |> fillW,
+            None -> buildStrip(),
+        }
+    }
+}

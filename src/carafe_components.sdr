@@ -72,9 +72,52 @@ pub use carafe_components.ui.{
     disclosure, heading, mutedText, selectableText, divider, card,
     checkbox, toggle, stepperInt, stepperFloat, segmented, splitPane
 }
+pub use carafe_components.a11y.{
+    RovingDir, RovingForward, RovingBackward, RovingHome, RovingEnd,
+    RovingMode, RovingWrap, RovingClamp,
+    RovingOrientation, RovingVertical, RovingHorizontal, RovingBoth,
+    RovingState, rovingStateValid, rovingClampIndex, rovingStepRaw, rovingNextCandidate, rovingScanDecision, rovingStateMove, rovingDirScansForward,
+    rovingFindEnabled, rovingKeyDir, rovingHandleKey,
+    RovingController, rovingController, rovingSetEnabledFn, rovingSetCount, rovingActiveIndex, rovingActiveSignal, rovingSetActive, rovingMove, rovingKeyHandler, tabStop,
+    focusVisibleRing, focusVisibleRingColor, focusVisibleWithin, focusable,
+    AriaState, emptyAriaState, ariaFormatLabel, ariaStateOf,
+    ariaRole, ariaExpanded, ariaSelected, ariaChecked, ariaInvalid, ariaBusy
+}
+pub use carafe_components.feedback.{
+    progressClampRatio, progressPercentInt, progressRatioToPercent, progressIndeterminateSpanInt,
+    ProgressVariant, ProgressLinear, ProgressRing,
+    ProgressTone, ProgressAccent, ProgressNeutral, ProgressSuccess, ProgressWarning, ProgressDanger,
+    ProgressSpec, progress, progressVal, progressIndeterminate,
+    progressMax, progressTone, progressLinear, progressRing, progressIndeterminateWhen,
+    progressShowLabel, progressLabel, progressTrackHeight, progressRingPx, progressStroke, progressTestId,
+    SpinnerSpec, spinner, spinnerColor, spinnerStroke, spinnerLabel, spinnerTestId,
+    SkeletonShape, SkeletonBlock, SkeletonLine, SkeletonCircle,
+    SkeletonSpec, skeleton, skeletonLine, skeletonCircle, skeletonFillW, skeletonRadius, skeletonAnimated, skeletonTestId, skeletonLines,
+    AlertTone, AlertInfo, AlertSuccess, AlertWarning, AlertDanger,
+    AlertSpec, alert, alertDyn, banner,
+    alertTone, alertInfo, alertSuccess, alertWarning, alertDanger,
+    alertDescription, alertDescriptionDyn, alertIcon, alertHideIcon,
+    alertAction, alertActionView, alertDismissible, alertOpen, alertTestId
+}
 pub use carafe_components.overlay.{
     installCarafeThemeBridge, themeFloatingSurface, defaultToastSurface, themedToastHost,
-    MenuItem, MenuAction, MenuDivider,
+    tooltipPlaceBelowInt, tooltipTopInt,
+    DialogSpec, dialog, dialogOn, alertDialog, alertDialogOn,
+    dialogDescription, dialogDescriptionDyn, dialogBody,
+    dialogPrimary, dialogDanger, dialogSecondary, dialogCancelLabel, dialogCloseOnAction,
+    dialogWidth, dialogShowClose, dialogDismissOnBackdrop, dialogFullScreenOnCompact, dialogAlignTop,
+    dialogPrimaryDisabled, dialogPrimaryLoading,
+    dialogPanelTestId, dialogBackdropTestId, dialogPrimaryTestId, dialogSecondaryTestId,
+    MenuItem, MenuAction, MenuDivider, MenuLabel, MenuCheckbox, MenuRadio, MenuSubmenu,
     menuItem, menuItemIcon, menuItemDisabled, menuDanger, menuDangerIcon, menuDivider,
-    menuDisabled, menuShortcut, menuIcon, menuTestId
+    menuGroupLabel, menuCheckbox, menuCheckboxOn, menuRadio, menuSubmenu,
+    menuDisabled, menuShortcut, menuIcon, menuTestId,
+    menuCanActivate, menuItemIsInteractive, menuItemEnabled, menuFirstInteractive, menuNavigate,
+    DropdownMenuSpec, dropdownMenu, dropdownMenuOn,
+    menuWidth, menuAlign, menuGapY, menuCloseOnSelect, menuPanelTestId, menuScrimTestId,
+    ContextMenuController, contextMenuController, openContextMenu, closeContextMenu, contextMenuOpenSignal, contextMenuTarget,
+    ContextMenuSpec, contextMenu, contextMenuWidth, contextMenuCloseOnSelect, contextMenuPanelTestId, contextMenuScrimTestId,
+    TooltipPlacement, TooltipTop, TooltipBottom,
+    TooltipSpec, tooltip, tooltipDyn,
+    tooltipPlacement, tooltipDelayMs, tooltipMaxWidth, tooltipGap, tooltipDisabled, tooltipTestId
 }
