@@ -16,7 +16,7 @@ use carafe.geom.{Rect, rect, edgesZero, maxFloat, minFloat, clampFloat}
 use carafe.color.{Color, transparent, withAlpha}
 use carafe.reactive.Env
 use carafe.signal.{Signal, Live, signal, get, peek, setEq, bindLive, withOwner, (:=)}
-use carafe.anim.{Linear, LoopRepeat, LoopPingPong, easeOut, animLoopFps, getAnim, reducedMotion}
+use carafe.anim.{Instant, Linear, LoopRepeat, LoopPingPong, easeOut, animLoopFps, getAnim, reducedMotion}
 use carafe.paint.{Painter, drawQuad, drawLine}
 use carafe.tree.{TreeNode, NodeIcon, nodeEnsureOwner, nodeOpacity, nodeIsLayer, setNodeOpacity, setNodeCustomPaint, setNodeCustomPaintCacheable, markNodePaintDirty, markLayerTransformDirty}
 use carafe.view.{
@@ -152,6 +152,11 @@ def iconDsl(spec: IconSpec): View / Build = {
     })
 }
 
+def isFeedbackReducedMotion(): Bool = {
+    let th = useTheme();
+    reducedMotion() || th.reducedMotion || th.motion.reducedMotion
+}
+
 def pulseOpacityMod(alphaFn: () -> Float): View -> View = (v: View) -> withNode(v, n ->
     withOwner(nodeEnsureOwner(n), () -> bindLive(alphaFn, raw -> {
         let a = clampFloat(0.0, 1.0, raw);
@@ -267,7 +272,7 @@ instance IntoView ProgressSpec {
     def intoView(sp: ProgressSpec): View / {Build, Env} = {
         let th0 = useTheme();
         let phase = animLoopFps(
-            () -> (sp.indeterminateFn)() && !(reducedMotion()),
+            () -> (sp.indeterminateFn)() && !(isFeedbackReducedMotion()),
             1150.0,
             LoopRepeat,
             Linear,
@@ -288,7 +293,7 @@ instance IntoView ProgressSpec {
                     if ((sp.indeterminateFn)()) {
                         let tw = maxFloat(0.0, inner.w);
                         let twInt = floatToInt(tw);
-                        let ph = if (reducedMotion()) 0.35 else clampFloat(0.0, 1.0, getAnim(phase));
+                        let ph = if (isFeedbackReducedMotion()) 0.35 else clampFloat(0.0, 1.0, getAnim(phase));
                         let phInt = floatToInt(ph * 1000.0);
                         let safePh = if (phInt < 0) 0 else if (phInt > 1000) 1000 else phInt;
                         let safeTw = if (twInt < 0) 0 else if (twInt > 100000) 100000 else twInt;
@@ -340,7 +345,7 @@ instance IntoView ProgressSpec {
                     drawThinArc(p, cx, cy, rad, 0.0, twoPi, sw, curTh.colors.surfaceAlt, 36);
                     let fg = progressFillColor(curTh, sp.tone);
                     if ((sp.indeterminateFn)()) {
-                        let start = if (reducedMotion()) 0.0 - pi() * 0.5 else getAnim(phase) * twoPi - pi() * 0.5;
+                        let start = if (isFeedbackReducedMotion()) 0.0 - pi() * 0.5 else getAnim(phase) * twoPi - pi() * 0.5;
                         drawThinArc(p, cx, cy, rad, start, twoPi * 0.30, sw, fg, 18)
                     } else {
                         let r = progressClampRatio((sp.valueFn)(), sp.maxVal);
@@ -419,7 +424,7 @@ instance IntoView SpinnerSpec {
     def intoView(sp: SpinnerSpec): View / {Build, Env} = {
         let d = spinnerPxOf(sp.ctrlSize);
         let sw = spinnerStrokeOf(sp);
-        let phase = animLoopFps(() -> !(reducedMotion()), 900.0, LoopRepeat, Linear, 60.0);
+        let phase = animLoopFps(() -> !(isFeedbackReducedMotion()), 900.0, LoopRepeat, Linear, 60.0);
         let v0 = dslCanvas((p: Painter, inner: Rect) -> {
             let curTh = useTheme();
             let cx = inner.x + inner.w * 0.5;
@@ -429,7 +434,7 @@ instance IntoView SpinnerSpec {
             let trackCol = withAlpha(curTh.colors.inkSubtle, 52);
             let arcCol = match sp.customColor { Some(c) -> c, None -> curTh.colors.inkMuted };
             drawThinArc(p, cx, cy, rad, 0.0, twoPi, sw, trackCol, 28);
-            let start = if (reducedMotion()) 0.0 - pi() * 0.5 else getAnim(phase) * twoPi - pi() * 0.5;
+            let start = if (isFeedbackReducedMotion()) 0.0 - pi() * 0.5 else getAnim(phase) * twoPi - pi() * 0.5;
             drawThinArc(p, cx, cy, rad, start, twoPi * 0.28, sw, arcCol, 14)
         }) |> width(d) |> height(d);
         let v1 = withNode(v0, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () ->
@@ -506,7 +511,7 @@ pub def skeletonTestId(tid: String): SkeletonSpec -> SkeletonSpec = sp -> Skelet
 instance IntoView SkeletonSpec {
     def intoView(sp: SkeletonSpec): View / {Build, Env} = {
         let pulse = animLoopFps(
-            () -> sp.animated && !(reducedMotion()),
+            () -> sp.animated && !(isFeedbackReducedMotion()),
             900.0,
             LoopPingPong,
             Linear,
@@ -524,7 +529,7 @@ instance IntoView SkeletonSpec {
         let sized = if (sp.isFillW) base |> fillW else base |> width(sp.w);
         let pulsed = if (sp.animated) {
             sized |> pulseOpacityMod(() ->
-                if (reducedMotion()) 0.82 else 0.52 + 0.44 * clampFloat(0.0, 1.0, getAnim(pulse))
+                if (isFeedbackReducedMotion()) 0.82 else 0.52 + 0.44 * clampFloat(0.0, 1.0, getAnim(pulse))
             )
         } else sized;
         if (strLen(sp.tid) > 0) pulsed |> testId(sp.tid) else pulsed
@@ -729,12 +734,21 @@ instance IntoView AlertSpec {
         };
         match sp.openSigOpt {
             Some(sig) ->
-                crossfadeReveal(
-                    sig,
-                    transitionSpec(easeOut(160.0), easeOut(120.0)),
-                    () -> empty(),
-                    buildStrip
-                ) |> fillW,
+                if (isFeedbackReducedMotion()) {
+                    crossfadeReveal(
+                        sig,
+                        transitionSpec(Instant, Instant),
+                        () -> empty(),
+                        buildStrip
+                    ) |> fillW
+                } else {
+                    crossfadeReveal(
+                        sig,
+                        transitionSpec(easeOut(160.0), easeOut(120.0)),
+                        () -> empty(),
+                        buildStrip
+                    ) |> fillW
+                },
             None -> buildStrip(),
         }
     }

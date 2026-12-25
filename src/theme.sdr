@@ -152,9 +152,13 @@ pub data ThemeStyle {
     buttonBorderWidth: Float,
 } : Eq
 
+use carafe.anim.{setReducedMotion as setAnimReducedMotion}
+
 /// Single unified modern design system theme consumed implicitly via L1 `Env` and `Token a` lenses.
 pub data Theme {
     isDark: Bool,
+    highContrast: Bool,
+    reducedMotion: Bool,
     scale: ThemeScale,
     colors: ThemeColors,
     surfaces: ThemeSurfaces,
@@ -221,6 +225,54 @@ pub def themeDark(): ThemeColors = ThemeColors {
     success: hex(0x22C55E),
     selection: withAlpha(hex(0x0A84FF), 71),
     scrollThumb: withAlpha(hex(0xA1A1AA), 120),
+}
+
+/// WCAG AAA minimalist flat Light High Contrast palette (zero gradients, crisp 1px/1.5px borders).
+pub def themeLightHighContrast(): ThemeColors = ThemeColors {
+    isDark: false,
+    canvas: hex(0xFFFFFF),
+    surface: hex(0xFFFFFF),
+    surfaceAlt: hex(0xF2F2F2),
+    surfaceHover: hex(0xE4E4E7),
+    surfaceActive: hex(0xD4D4D8),
+    border: hex(0x1A1A1A),
+    borderStrong: hex(0x000000),
+    ink: hex(0x000000),
+    inkMuted: hex(0x1F1F23),
+    inkSubtle: hex(0x3F3F46),
+    accent: hex(0x0033B3),
+    accentHover: hex(0x002280),
+    accentActive: hex(0x001759),
+    accentInk: hex(0xFFFFFF),
+    accentSoft: hex(0xE6EEFF),
+    danger: hex(0x990000),
+    success: hex(0x005A1E),
+    selection: withAlpha(hex(0x0033B3), 68),
+    scrollThumb: withAlpha(hex(0x000000), 180),
+}
+
+/// WCAG AAA minimalist flat Dark High Contrast palette (zero gradients, crisp 1px/1.5px borders).
+pub def themeDarkHighContrast(): ThemeColors = ThemeColors {
+    isDark: true,
+    canvas: hex(0x000000),
+    surface: hex(0x0A0A0A),
+    surfaceAlt: hex(0x141414),
+    surfaceHover: hex(0x222222),
+    surfaceActive: hex(0x303030),
+    border: hex(0xE5E5E5),
+    borderStrong: hex(0xFFFFFF),
+    ink: hex(0xFFFFFF),
+    inkMuted: hex(0xE5E5E5),
+    inkSubtle: hex(0xC4C4CC),
+    accent: hex(0x8AB4FF),
+    accentHover: hex(0xA8C7FF),
+    accentActive: hex(0xC2D8FF),
+    accentInk: hex(0x000000),
+    accentSoft: hex(0x0D2247),
+    danger: hex(0xFF8A8A),
+    success: hex(0x70E89A),
+    selection: withAlpha(hex(0x8AB4FF), 88),
+    scrollThumb: withAlpha(hex(0xFFFFFF), 190),
 }
 
 /// Built-in metrics preset for `ScaleCompact` (desktop pointer) or `ScaleTouch` (mobile/tablet hit targets).
@@ -316,6 +368,8 @@ pub def themeFrom(base: ThemeColors, scale: ThemeScale): Theme = {
     let m = themeMetricsFor(scale);
     Theme {
         isDark: dark,
+        highContrast: false,
+        reducedMotion: false,
         scale: scale,
         colors: base,
         surfaces: ThemeSurfaces {
@@ -351,15 +405,73 @@ pub def themeFrom(base: ThemeColors, scale: ThemeScale): Theme = {
     }
 }
 
+/// Apply WCAG AAA high-contrast surface/border/semantic overrides on top of a derived `Theme`.
+def applyHighContrast(th: Theme): Theme = {
+    let dark = th.isDark;
+    let hcColors = if (dark) themeDarkHighContrast() else themeLightHighContrast();
+    Theme {
+        ..th,
+        highContrast: true,
+        colors: hcColors,
+        surfaces: ThemeSurfaces {
+            borderSubtle: if (dark) hex(0xA1A1AA) else hex(0x52525B),
+            focusBorder: hcColors.accent,
+            surfaceSelected: if (dark) hex(0x24344D) else hex(0xDBEAFE),
+            inkInverse: if (dark) hex(0x000000) else hex(0xFFFFFF),
+            primary: if (dark) hex(0xFFFFFF) else hex(0x000000),
+            primaryHover: if (dark) hex(0xE5E5E5) else hex(0x1F1F23),
+            primaryActive: if (dark) hex(0xCCCCCC) else hex(0x333338),
+            primaryInk: if (dark) hex(0x000000) else hex(0xFFFFFF),
+            dangerHover: if (dark) hex(0xFFA8A8) else hex(0x7A0000),
+            dangerActive: if (dark) hex(0xFFC2C2) else hex(0x5C0000),
+            dangerInk: if (dark) hex(0x000000) else hex(0xFFFFFF),
+            dangerSoft: if (dark) hex(0x2E0A0A) else hex(0xFFF0F0),
+            dangerBorder: hcColors.danger,
+            successSoft: if (dark) hex(0x082914) else hex(0xEDFDF2),
+            warning: if (dark) hex(0xFFD166) else hex(0x6B3F00),
+            warningSoft: if (dark) hex(0x2B1E00) else hex(0xFFF9E6),
+        },
+        floating: ThemeFloating {
+            panelBg: hcColors.surface,
+            panelBorder: hcColors.borderStrong,
+            panelBorderWidth: 1.5,
+            panelRadius: 10.0,
+            panelShadows: Nil,
+            scrim: if (dark) rgba(0, 0, 0, 200) else rgba(0, 0, 0, 148),
+        },
+        style: ThemeStyle {
+            ..th.style,
+            buttonBorderWidth: 1.0,
+        },
+    }
+}
+
 /// Default minimal flat Light `Theme` (`ScaleCompact` desktop scale).
 pub def defaultThemeLight(): Theme = themeFrom(themeLight(), ScaleCompact)
 
 /// Default minimal flat Dark `Theme` (`ScaleCompact` desktop scale).
 pub def defaultThemeDark(): Theme = themeFrom(themeDark(), ScaleCompact)
 
+/// WCAG AAA flat Light High Contrast `Theme` (`ScaleCompact` desktop scale).
+pub def defaultThemeLightHighContrast(): Theme = applyHighContrast(defaultThemeLight())
+
+/// WCAG AAA flat Dark High Contrast `Theme` (`ScaleCompact` desktop scale).
+pub def defaultThemeDarkHighContrast(): Theme = applyHighContrast(defaultThemeDark())
+
 /// Construct a built-in Light/Dark `Theme` for the requested `ThemeScale`.
 pub def themeFor(dark: Bool, scale: ThemeScale): Theme =
     themeFrom(if (dark) themeDark() else themeLight(), scale)
+
+/// Construct a built-in `Theme` with explicit dark, high-contrast, reduced-motion, and scale flags.
+pub def themeForA11y(dark: Bool, hc: Bool, rm: Bool, scale: ThemeScale): Theme = {
+    let base = themeFor(dark, scale);
+    let contrasted = if (hc) applyHighContrast(base) else base;
+    Theme {
+        ..contrasted,
+        reducedMotion: rm,
+        motion: ThemeMotion { ..contrasted.motion, reducedMotion: rm },
+    }
+}
 
 // ============================================================================
 // Pipeable Theme Customization Helpers (Site-Wide Reskinning in 1-3 Lines)
@@ -409,7 +521,15 @@ pub def withFloating(fl: ThemeFloating): Theme -> Theme = (th: Theme) -> Theme {
 /// Override core `ThemeColors` palette while keeping current scale, metrics, typography, motion, and style.
 pub def withThemeColors(c: ThemeColors): Theme -> Theme = (th: Theme) -> {
     let next = themeFrom(c, th.scale);
-    Theme { ..next, metrics: th.metrics, typography: th.typography, motion: th.motion, style: th.style }
+    Theme {
+        ..next,
+        highContrast: th.highContrast,
+        reducedMotion: th.reducedMotion,
+        metrics: th.metrics,
+        typography: th.typography,
+        motion: th.motion,
+        style: th.style,
+    }
 }
 
 /// Override `ThemeMetrics` (radii, typography, spacing, control heights).
@@ -433,11 +553,33 @@ pub def withThemeTypography(typo: ThemeTypography): Theme -> Theme = (th: Theme)
     typography: typo,
 }
 
-/// Override `ThemeMotion` timing defaults.
+/// Override `ThemeMotion` timing defaults (keeps `Theme.reducedMotion` synchronized).
 pub def withThemeMotion(mo: ThemeMotion): Theme -> Theme = (th: Theme) -> Theme {
     ..th,
+    reducedMotion: mo.reducedMotion,
     motion: mo,
 }
+
+/// Toggle `reducedMotion` across both `Theme.reducedMotion` and `Theme.motion.reducedMotion`.
+pub def withReducedMotion(flag: Bool): Theme -> Theme = (th: Theme) -> Theme {
+    ..th,
+    reducedMotion: flag,
+    motion: ThemeMotion { ..th.motion, reducedMotion: flag },
+}
+
+/// Toggle WCAG AAA high-contrast styling on a `Theme`.
+pub def withHighContrast(flag: Bool): Theme -> Theme = (th: Theme) ->
+    if (flag) applyHighContrast(th)
+    else {
+        let base = themeFor(th.isDark, th.scale);
+        Theme {
+            ..base,
+            reducedMotion: th.reducedMotion,
+            motion: th.motion,
+            metrics: th.metrics,
+            typography: th.typography,
+        }
+    }
 
 // ============================================================================
 // L1 `EnvKey Theme` (Single Source of Truth in `r.envFrame`)
@@ -446,18 +588,35 @@ pub def withThemeMotion(mo: ThemeMotion): Theme -> Theme = (th: Theme) -> Theme 
 data ThemeState {
     colors: Signal ThemeColors,
     scale: Signal ThemeScale,
+    highContrast: Signal Bool,
+    reducedMotion: Signal Bool,
 }
 
 def themeStateKey: SlotKey ThemeState = slotKeyNew(() -> ThemeState {
     colors: signal(themeLight()),
     scale: signal(ScaleCompact),
+    highContrast: signal(false),
+    reducedMotion: signal(false),
 })
 
 def themeState(): ThemeState = reactorSlot(compatReactor(), themeStateKey)
 
 /// Typed L1 `EnvKey` holding the active unified `Theme` (backed by `r.envFrame`).
 pub def themeEnvKey: EnvKey Theme =
-    envKeyNew(compatReactor(), () -> themeFrom(get(themeState().colors), get(themeState().scale)))
+    envKeyNew(compatReactor(), () -> {
+        let st = themeState();
+        let c = get(st.colors);
+        let sc = get(st.scale);
+        let hc = get(st.highContrast);
+        let rm = get(st.reducedMotion);
+        let base = themeFrom(c, sc);
+        let contrasted = if (hc) applyHighContrast(base) else base;
+        Theme {
+            ..contrasted,
+            reducedMotion: rm,
+            motion: ThemeMotion { ..contrasted.motion, reducedMotion: rm },
+        }
+    })
 
 /// Provide a reactive `Theme` (`Theme`, `Signal Theme`, `Memo Theme`, or `() -> Theme`)
 /// to all descendants inside `body` using the reactor's single-source-of-truth `EnvFrame`.
@@ -496,9 +655,48 @@ pub def theme(): ThemeColors =
 /// Access the underlying global theme palette `Signal ThemeColors` directly.
 pub def themeSignal(): Signal ThemeColors = themeState().colors
 
-/// Switch the global Light/Dark theme reactively.
-pub def setDarkTheme(dark: Bool): Void =
-    set(themeState().colors, if (dark) themeDark() else themeLight())
+/// Switch the global Light/Dark theme reactively (respects current `highContrast` flag).
+pub def setDarkTheme(dark: Bool): Void = {
+    let st = themeState();
+    let hc = untracked(() -> get(st.highContrast));
+    let next = if (hc) {
+        if (dark) themeDarkHighContrast() else themeLightHighContrast()
+    } else {
+        if (dark) themeDark() else themeLight()
+    };
+    set(st.colors, next)
+}
+
+/// Read the global reactive `highContrast` signal.
+pub def highContrastSignal(): Signal Bool = themeState().highContrast
+
+/// Read whether global `highContrast` mode is enabled.
+pub def themeHighContrast(): Bool = get(themeState().highContrast)
+
+/// Switch the global WCAG AAA high-contrast mode reactively.
+pub def setHighContrast(enabled: Bool): Void = {
+    let st = themeState();
+    let _ = setEq(st.highContrast, enabled);
+    let dark = (untracked(() -> get(st.colors))).isDark;
+    let next = if (enabled) {
+        if (dark) themeDarkHighContrast() else themeLightHighContrast()
+    } else {
+        if (dark) themeDark() else themeLight()
+    };
+    set(st.colors, next)
+}
+
+/// Read the global reactive `reducedMotion` signal.
+pub def reducedMotionSignal(): Signal Bool = themeState().reducedMotion
+
+/// Read whether global `reducedMotion` mode is enabled.
+pub def themeReducedMotion(): Bool = get(themeState().reducedMotion)
+
+/// Switch global `reducedMotion` mode reactively (also syncs `carafe.anim.setReducedMotion`).
+pub def setThemeReducedMotion(enabled: Bool): Void = {
+    let _ = setEq(themeState().reducedMotion, enabled);
+    setAnimReducedMotion(enabled)
+}
 
 /// Read the global reactive `ThemeScale` (`Compact` or `Touch`).
 pub def themeScale(): ThemeScale = get(themeState().scale)
@@ -571,6 +769,8 @@ instance Live (DomainToken d a) a {
 /// Standard semantic `Token` lens collection (`T.canvas`, `T.surface`, `T.ink`, `T.fontMd`, `T.rowH`, ...).
 pub data ThemeTokens {
     isDark: Token Bool,
+    highContrast: Token Bool,
+    reducedMotion: Token Bool,
     canvas: Token Color,
     surface: Token Color,
     surfaceSubtle: Token Color,
@@ -639,6 +839,8 @@ pub data ThemeTokens {
 /// Immutable standard `Token` lens namespace (`bg(T.surface)`, `ink(T.ink)`, `height(T.rowH)`, ...).
 pub def T: ThemeTokens = ThemeTokens {
     isDark: tok(th -> th.isDark),
+    highContrast: tok(th -> th.highContrast),
+    reducedMotion: tok(th -> th.reducedMotion || th.motion.reducedMotion),
     canvas: tok(th -> th.colors.canvas),
     surface: tok(th -> th.colors.surface),
     surfaceSubtle: tok(th -> th.colors.surfaceAlt),

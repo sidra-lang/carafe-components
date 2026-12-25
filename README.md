@@ -8,14 +8,14 @@ Provides the theme token system, optical-stroke vector icons, pipeable modern UI
 
 | Module | Purpose |
 | --- | --- |
-| `carafe_components.theme` | Unified `Theme`, Light/Dark presets, `ThemeScale`, `T.*` `Token` lenses, `DomainToken`, `Env`-scoped overrides |
-| `carafe_components.icon` | 1.5px optical-stroke vector icons (`OP_ICON`), reactive size/stroke/ink, 53 built-in 24×24 icons |
+| `carafe_components.theme` | Unified `Theme`, Light/Dark & WCAG AAA High Contrast presets (`defaultThemeLightHighContrast` / `defaultThemeDarkHighContrast`), `reducedMotion` & `highContrast` theme fields/signals, `ThemeScale`, `T.*` `Token` lenses, `DomainToken`, `Env`-scoped overrides |
+| `carafe_components.icon` | 1.5px optical-stroke vector icons (`OP_ICON`), reactive size/stroke/ink, 174 built-in 24×24 icons + `allBuiltinIcons()` catalog |
 | `carafe_components.a11y` | Verified roving keyboard navigation kernel (`rovingStepRaw`, `rovingFindEnabled`, `rovingHandleKey`, `rovingController`), focus-visible ring helpers, and structured ARIA state helpers (`ariaRole`, `ariaExpanded`, `ariaSelected`, `ariaChecked`, `ariaInvalid`, `ariaBusy`) |
 | `carafe_components.ui` | Pipeable modern UI controls (`button`, `iconButton`, `textField`, `searchField`, `listRow`, `segmentedTabs`, `section`, `disclosure`, `emptyState`, `badge`, `asyncView`, `checkbox`, `toggle`, `stepperInt`, `stepperFloat`, `segmented`, `splitPane`, `card`, `heading`, `mutedText`, `selectableText`, `divider`, `pressable`) |
 | `carafe_components.controls` | High-frequency form controls: `radioGroup` (roving keyboard nav, horizontal/vertical, disabled items), `slider` / `sliderInt` & `rangeSlider` (verified quantization, clamping, and `low <= high` invariant) |
 | `carafe_components.select` | Popover-backed `select`, searchable `combobox`, and multi-select Tag/Chip `multiCombobox` with real-time case-insensitive filtering and verified roving keyboard navigation |
 | `carafe_components.datetime` | Verified Gregorian calendar kernels (`isLeapYear`, `daysInMonth`, `clampDateTriple`, `dateShiftMonth`, `timeAddMinutes`), `datePicker` (min/max bounds, today highlight, keyboard selection), and `timePicker` |
-| `carafe_components.feedback` | Minimal flat feedback components quartet: `progress` (linear + ring, determinate & indeterminate), `spinner` (`sm`/`md`/`lg`), `skeleton` (block/line/circle/`skeletonLines`), and `alert` / `banner` (info/success/warning/danger, action, dismiss) |
+| `carafe_components.feedback` | Minimal flat feedback components quartet: `progress` (linear + ring, determinate & indeterminate), `spinner` (`sm`/`md`/`lg`), `skeleton` (block/line/circle/`skeletonLines`), and `alert` / `banner` (info/success/warning/danger, action, dismiss) — all automatically degrade to static presentation when `Theme.reducedMotion` is enabled |
 | `carafe_components.form` | Zero-macro `std.generic` auto-derived `Choice` (`tabs`, `choicePicker`, `hmrChoice`), two-way `Form`, plus `formField` validation container, `passwordField` (visibility toggle), and `otpInput` (verified focus progression, paste, backspace) |
 | `carafe_components.markdown` | Flat minimalist Markdown renderer backed by `sidra-lang/markdown.sdr`, `Env`-derived `MdStyle`, `MdHooks`, math & custom block/fence slots |
 | `carafe_components.chart` | Pure GPU DisplayList charts (`sparkline`, `barChart`, `hbarChart`, `lineChart`, `areaChart`, `donutChart`, `scatterChart`) with hover crosshair & tooltip |
@@ -40,6 +40,19 @@ Import from the umbrella module or individual submodules:
 use carafe_components.{T, button, primary, sm, iconPlus, markdownView}
 use carafe_components.theme.{defaultThemeLight, provideThemeEnv}
 use carafe_components.chart.{barChart, ChartSeries, ToneGreen}
+```
+
+## Interactive Gallery
+
+A standalone pure-Sidra WasmGC Component Gallery lives in [`gallery/`](./gallery) showcasing every Wave 1–4 component, Light / Dark / High Contrast / Compact / Touch / Reduced Motion toggles, `Cmd+K` command palette, and a searchable 174-icon browser with one-click copy.
+
+- Live GitHub Pages site: `https://sidra-lang.github.io/carafe-components/` (deployed automatically via [`.github/workflows/pages.yml`](./.github/workflows/pages.yml)).
+- Local build:
+
+```sh
+cd gallery
+MACOSX_DEPLOYMENT_TARGET=14.0 sidra check
+MACOSX_DEPLOYMENT_TARGET=14.0 sidra build --target wasm-gc -o build/gallery.wasm
 ```
 
 ## Verification

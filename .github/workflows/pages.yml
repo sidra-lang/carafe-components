@@ -1,0 +1,98 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Gallery WasmGC & Upload Pages Artifact
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain dependencies
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/azure*.list
+          sudo apt-get update
+          sudo apt-get install -y clang xz-utils z3
+
+      - name: Resolve Sidra compiler commit
+        id: sidra-rev
+        run: |
+          SHA="$(git ls-remote https://github.com/sidra-lang/sidra.sdr.git refs/heads/main | awk '{print $1}')"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Sidra toolchain
+        id: cache-sidra
+        uses: actions/cache@v4
+        with:
+          path: ~/.sidra
+          key: sidra-carafe-components-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sidra-rev.outputs.sha }}
+
+      - name: Build Sidra toolchain (on cache miss)
+        if: steps.cache-sidra.outputs.cache-hit != 'true'
+        run: |
+          SRC="$(mktemp -d)"
+          git init "$SRC"
+          git -C "$SRC" fetch --depth 1 https://github.com/sidra-lang/sidra.sdr.git "${{ steps.sidra-rev.outputs.sha }}"
+          git -C "$SRC" checkout --detach FETCH_HEAD
+          make -C "$SRC" runtime stage1 stage2
+          mkdir -p "$HOME/.sidra/bin" "$HOME/.sidra/lib"
+          cp "$SRC/build/sidra2" "$HOME/.sidra/bin/sidra"
+          cp "$SRC/build/libsidra_runtime.a" "$HOME/.sidra/lib/libsidra_runtime.a"
+          rm -rf "$SRC"
+
+      - name: Add Sidra to PATH
+        run: echo "$HOME/.sidra/bin" >> "$GITHUB_PATH"
+
+      - name: Build pure-Sidra Gallery WasmGC & assemble Pages bundle
+        run: |
+          cd gallery
+          mkdir -p build
+          sidra check
+          sidra build --target wasm-gc -o build/gallery.wasm
+          cd ..
+          rm -rf dist
+          mkdir -p dist
+          cp gallery/web/index.html dist/index.html
+          cp gallery/build/gallery.wasm dist/gallery.wasm
+          cp gallery/build/gallery.mjs dist/gallery.mjs
+          if [ -f gallery/build/gallery.d.ts ]; then cp gallery/build/gallery.d.ts dist/gallery.d.ts; fi
+          if [ -f gallery/build/carafe.js ]; then
+            cp gallery/build/carafe.js dist/carafe.js
+          else
+            CARAFE_REV="$(grep -E '^carafe\s*=' gallery/sidra.toml | sed -E 's/.*rev\s*=\s*"([^"]+)".*/\1/')"
+            curl -fsSL "https://raw.githubusercontent.com/sidra-lang/carafe/${CARAFE_REV}/host/web/carafe.js" -o dist/carafe.js
+          fi
+          touch dist/.nojekyll
+          node -e 'const fs = require("fs"); const b = fs.readFileSync("dist/gallery.wasm"); if (!WebAssembly.validate(b)) { console.error("Invalid WasmGC"); process.exit(1); } console.log("WebAssembly.validate: OK (" + b.length + " bytes)");'
+          ls -lh dist
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

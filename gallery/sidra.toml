@@ -1,0 +1,63 @@
+name = "carafe_components_gallery"
+version = "0.1.0"
+entry = "src/main.sdr"
+
+[lints]
+effect-l3 = "deny"
+effect-accidental-l3 = "deny"
+
+[deps]
+carafe = { git = "github.com/sidra-lang/carafe", rev = "4ab2b6c306930dd5d4afce65788034aed02bd273" }
+carafe_components = { path = ".." }
+
+[target.wasm-gc]
+owns_main = true
+dts = true
+exports = [
+  "carafe_init",
+  "carafe_step_frame",
+  "carafe_set_reduced_motion",
+  "carafe_pointer_move",
+  "carafe_pointer_drag",
+  "carafe_pointer_down",
+  "carafe_pointer_up",
+  "carafe_touch_start",
+  "carafe_touch_move",
+  "carafe_touch_end",
+  "carafe_touch_cancel",
+  "carafe_pinch_touch",
+  "carafe_pinch_zoom",
+  "carafe_touch_long_press",
+  "carafe_touch_double_tap",
+  "carafe_touch_is_scrolling",
+  "carafe_touch_mode",
+  "carafe_edge_auto_scroll",
+  "carafe_set_touch_scrolling",
+  "carafe_wheel_target",
+  "carafe_scroll_info",
+  "carafe_scroll_wheel",
+  "carafe_scroll_set_y",
+  "carafe_anim_step_ms",
+  "carafe_reset_anim_clock",
+  "carafe_key_down",
+  "carafe_text_input",
+  "carafe_ime_preedit",
+  "carafe_ime_commit",
+  "carafe_ime_info",
+  "carafe_ime_text",
+  "carafe_ime_set_selection",
+  "carafe_ime_caret_rect",
+  "carafe_ime_pos_at_point",
+  "carafe_ime_move_vertical",
+  "carafe_blur",
+  "carafe_on_http_response",
+  "carafe_on_sse_event",
+  "carafe_on_sse_chunk",
+  "carafe_on_sse_error",
+  "carafe_on_timer",
+  "carafe_on_clipboard",
+  "carafe_on_image_loaded",
+  "carafe_hmr_save",
+  "carafe_hmr_restore",
+  "carafe_hmr_dispose",
+]

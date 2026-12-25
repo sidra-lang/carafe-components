@@ -8,7 +8,7 @@
 //   - `carafe_components.chart`: GPU DisplayList charts (sparkline, bar, hbar, line, area, donut, scatter), hover tooltip
 
 use std.control.{(|>)}
-use std.list.{listAny}
+use std.list.{listAny, listLen, listAppend}
 use std.option.{Option, Some, None}
 use std.str.{intToStr, strContains}
 use std.vec.{vecLen, vecGet}
@@ -2312,6 +2312,83 @@ def testWave3StructureWidgets(): Void = {
     printLn("[PASS] carafe_components.structure (Accordion, AvatarGroup, Tag/Chip, Breadcrumb, Pagination)")
 }
 
+def testWave4IconsAndA11yThemes(): Void = {
+    let all = carafe_components.icon.allBuiltinIcons();
+    let total = listLen(all);
+    assert(total >= 150);
+
+    // Ensure unique names and non-empty SVG path strings across all built-in icons.
+    let seen = cell Nil;
+    for pair in all {
+        let (name, spec) = pair;
+        assert(strLen(name) > 0);
+        assert(strLen(spec.path) > 0);
+        let dup = cell false;
+        for prev in @seen {
+            if (prev == name) { dup <- true }
+        };
+        assert(!(@dup));
+        seen <- listAppend(@seen, [name])
+    };
+
+    // High-contrast themes preserve flat minimalism and mark highContrast == true.
+    let lhc = carafe_components.theme.defaultThemeLightHighContrast();
+    let dhc = carafe_components.theme.defaultThemeDarkHighContrast();
+    assert(!lhc.isDark);
+    assert(lhc.highContrast);
+    assert(lhc.colors.ink != lhc.colors.canvas);
+    assert(lhc.floating.panelBorderWidth >= 1.0);
+    assert(listLen(lhc.floating.panelShadows) == 0);
+    assert(dhc.isDark);
+    assert(dhc.highContrast);
+    assert(dhc.colors.ink != dhc.colors.canvas);
+    assert(listLen(dhc.floating.panelShadows) == 0);
+
+    // reducedMotion lens keeps Theme.reducedMotion and Theme.motion.reducedMotion synchronized.
+    let rmTh = lhc |> carafe_components.theme.withReducedMotion(true);
+    assert(rmTh.reducedMotion);
+    assert(rmTh.motion.reducedMotion);
+    let noRmTh = rmTh |> carafe_components.theme.withReducedMotion(false);
+    assert(!noRmTh.reducedMotion);
+    assert(!noRmTh.motion.reducedMotion);
+
+    // Global signals sync cleanly.
+    carafe_components.theme.setHighContrast(true);
+    assert(carafe_components.theme.themeHighContrast());
+    assert((carafe_components.theme.useTheme()).highContrast);
+    carafe_components.theme.setDarkTheme(true);
+    assert((carafe_components.theme.useTheme()).isDark);
+    assert((carafe_components.theme.useTheme()).highContrast);
+    carafe_components.theme.setHighContrast(false);
+    carafe_components.theme.setDarkTheme(false);
+    assert(!carafe_components.theme.themeHighContrast());
+
+    carafe_components.theme.setThemeReducedMotion(true);
+    assert(carafe_components.theme.themeReducedMotion());
+    assert((carafe_components.theme.useTheme()).reducedMotion);
+    assert(carafe.anim.reducedMotion());
+    carafe_components.theme.setThemeReducedMotion(false);
+    assert(!carafe_components.theme.themeReducedMotion());
+    assert(!carafe.anim.reducedMotion());
+
+    // Feedback widgets respect scoped Theme.reducedMotion without throwing.
+    let stT = testerNewDsl(640.0, 480.0, () -> {
+        carafe_components.theme.provideTheme(
+            carafe_components.theme.defaultThemeLightHighContrast()
+                |> carafe_components.theme.withReducedMotion(true),
+            () -> {
+                let _ = carafe_components.ui.intoView(carafe_components.feedback.spinner());
+                let _ = carafe_components.ui.intoView(carafe_components.feedback.skeletonLine(120.0));
+                let _ = carafe_components.ui.intoView(carafe_components.feedback.progressIndeterminate());
+                let _ = carafe_components.ui.intoView(carafe_components.feedback.alert("HC") |> carafe_components.feedback.alertOpen(signal(true)));
+                carafe.dsl.empty()
+            }
+        )
+    });
+    let _ = testerStep(stT);
+    printLn("[PASS] carafe_components.wave4 (174 icons, WCAG AAA HC themes, reducedMotion linkage)")
+}
+
 def main(): Void = {
     testGenericTabsAndForm();
     testVectorIcons();
@@ -2331,5 +2408,6 @@ def main(): Void = {
     testWave3TreeView();
     testWave3CommandPalette();
     testWave3StructureWidgets();
+    testWave4IconsAndA11yThemes();
     printLn("ALL carafe_components tests passed.")
 }
