@@ -53,7 +53,7 @@ use carafe.overlay.{
     PopoverSpec, popoverSpec, popover
 }
 use carafe.list.{fixedVirtualListSpec}
-use carafe.host.envHost
+use carafe.host.{envHost, systemDarkMode}
 use carafe_ui.{
     T, Token, ScaleCompact, ScaleTouch, FieldPlain, FieldOutlined,
     setDarkTheme, setHighContrast, setThemeReducedMotion, setThemeScale,
@@ -534,14 +534,14 @@ data GalleryState {
     msgNextId: Cell Int,
 }
 
-def makeGalleryState(): GalleryState = GalleryState {
+def makeGalleryState(initDark: Bool): GalleryState = GalleryState {
     activeSec: signal(SecOverview),
     navQuery: signal(""),
     drawerOpen: signal(false),
     paletteOpen: signal(false),
     settingsOpen: signal(false),
     toastCtrl: toastController(),
-    darkMode: signal(true),
+    darkMode: signal(initDark),
     miniIssues: signal(initialMiniIssues()),
     miniRev: signal(0),
     miniNextNum: cell 143,
@@ -2575,9 +2575,10 @@ def globalStateRef: Cell (Option GalleryState) = cell None
 
 def buildGallery(): View / {Build, Env} = {
     installCarafeThemeBridge();
-    // Default first impression: Linear Obsidian Dark!
-    setDarkTheme(true);
-    let st = makeGalleryState();
+    // Follow OS / Safari `prefers-color-scheme` by default (Light on Light OS, Dark on Dark OS).
+    let initDark = systemDarkMode();
+    setDarkTheme(initDark);
+    let st = makeGalleryState(initDark);
     globalStateRef <- Some(st);
     let vpSig = currentViewportSignal();
     let initSc = (peek(vpSig)).sizeClass;
@@ -2635,7 +2636,7 @@ def buildGallery(): View / {Build, Env} = {
 
         let mainCol = col([
             renderTopBar(st, isMobile),
-            scrollBox([contentNode]) |> growH(1.0) |> fillW |> bg(T.surface) |> clip,
+            scrollBox([contentNode]) |> growH(1.0) |> fillW |> clip,
         ]) |> growW(1.0) |> minWidth(0.0) |> fillH |> alignStretch |> bg(T.surface);
 
         let layout = if (isMobile) {
@@ -2689,6 +2690,14 @@ pub def carafe_set_reduced_motion(enabled: Bool): Void = {
     setThemeReducedMotion(enabled);
     match @appRt {
         Some(rt) -> runtimeSetReducedMotion(rt, enabled),
+        None -> (),
+    }
+}
+
+pub def carafe_set_dark_mode(dark: Bool): Void = {
+    setDarkTheme(dark);
+    match @globalStateRef {
+        Some(st) -> { let _ = setEq(st.darkMode, dark); () },
         None -> (),
     }
 }

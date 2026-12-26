@@ -2,19 +2,39 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
   <meta name="description" content="Declarative, strongly-typed UI components built for humans and AI agents. One codebase runs identically across Web (WasmGC + WebGL2) and native iOS, macOS, and Windows — 120Hz motion, 174 icons, ~16 KB core." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='6' fill='%230F1011'/%3E%3Cpath d='M8.5 5.2H15.5M8.5 5.2L10.2 9.8C10.4 10.3 10.3 10.9 9.9 11.3L6.6 16.1C5.9 17.2 6.6 18.8 8 18.8H16C17.4 18.8 18.1 17.2 17.4 16.1L14.1 11.3C13.7 10.9 13.6 10.3 13.8 9.8L15.5 5.2M7.9 14.8H16.1' stroke='%23F7F8F8' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="modulepreload" href="./carafe.js" />
+  <link rel="modulepreload" href="./gallery.mjs" />
+  <link rel="preload" href="./gallery.wasm" as="fetch" crossorigin />
   <title>Carafe UI — Fast, Agent-Friendly Cross-Platform Design System</title>
   <style>
+    :root {
+      --bg: #FFFFFF;
+      --ink: #111214;
+      --muted: #6B7280;
+      --track: rgba(17, 18, 20, 0.10);
+      --accent: #5E6AD2;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0F1011;
+        --ink: #F7F8F8;
+        --muted: #8A8F98;
+        --track: rgba(255, 255, 255, 0.12);
+        --accent: #5E6AD2;
+      }
+    }
     html, body {
       margin: 0;
       padding: 0;
       width: 100%;
       height: 100%;
-      height: 100dvh;
       overflow: hidden;
-      background: #0F1011;
+      background: var(--bg);
+      color: var(--ink);
       user-select: none;
       -webkit-user-select: none;
       -webkit-touch-callout: none;
@@ -25,19 +45,61 @@
       display: block;
       width: 100%;
       height: 100%;
-      height: 100dvh;
       touch-action: none;
       user-select: none;
       -webkit-user-select: none;
       -webkit-touch-callout: none;
     }
+    #carafe-boot {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: var(--bg);
+      font: 500 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+      color: var(--muted);
+      pointer-events: none;
+    }
+    #carafe-boot .bar {
+      width: 108px;
+      height: 2px;
+      border-radius: 2px;
+      background: var(--track);
+      overflow: hidden;
+    }
+    #carafe-boot .bar::after {
+      content: "";
+      display: block;
+      width: 44%;
+      height: 100%;
+      border-radius: 2px;
+      background: var(--accent);
+      animation: cb-slide 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+    @keyframes cb-slide {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(260%); }
+    }
   </style>
 </head>
 <body>
+  <div id="carafe-boot" aria-hidden="true">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+      <path d="M8.5 5.2H15.5M8.5 5.2L10.2 9.8C10.4 10.3 10.3 10.9 9.9 11.3L6.6 16.1C5.9 17.2 6.6 18.8 8 18.8H16C17.4 18.8 18.1 17.2 17.4 16.1L14.1 11.3C13.7 10.9 13.6 10.3 13.8 9.8L15.5 5.2M7.9 14.8H16.1" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" style="color:var(--ink)"/>
+    </svg>
+    <div class="bar"></div>
+  </div>
   <canvas id="carafe-canvas"></canvas>
   <script type="module">
-    import { mountCarafe } from "./carafe.js";
-    window.__carafe = await mountCarafe(document.getElementById("carafe-canvas"), "./gallery.mjs");
+    const wasmResponse = fetch("./gallery.wasm");
+    const { mountCarafe } = await import("./carafe.js");
+    window.__carafe = await mountCarafe(document.getElementById("carafe-canvas"), "./gallery.mjs", { wasmResponse });
+    const boot = document.getElementById("carafe-boot");
+    if (boot) boot.remove();
   </script>
 </body>
 </html>

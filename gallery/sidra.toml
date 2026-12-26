@@ -7,7 +7,7 @@ effect-l3 = "deny"
 effect-accidental-l3 = "deny"
 
 [deps]
-carafe = { git = "github.com/sidra-lang/carafe", rev = "9425294901732d37b4b80dbad2a46108de06b227" }
+carafe = { git = "github.com/sidra-lang/carafe", rev = "742cbb66d3c40755aa54af9aa2170899bf6d96ad" }
 carafe_ui = { path = ".." }
 
 [target.wasm-gc]
@@ -17,6 +17,7 @@ exports = [
   "carafe_init",
   "carafe_step_frame",
   "carafe_set_reduced_motion",
+  "carafe_set_dark_mode",
   "carafe_pointer_move",
   "carafe_pointer_drag",
   "carafe_pointer_down",
