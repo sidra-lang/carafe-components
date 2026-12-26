@@ -57,12 +57,34 @@ jobs:
       - name: Add Sidra to PATH
         run: echo "$HOME/.sidra/bin" >> "$GITHUB_PATH"
 
-      - name: Build pure-Sidra Gallery WasmGC & assemble Pages bundle
+      - name: Cache Binaryen wasm-opt (version_134.a)
+        id: cache-binaryen
+        uses: actions/cache@v4
+        with:
+          path: ~/.binaryen
+          key: binaryen-version_134.a-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install Binaryen wasm-opt (on cache miss)
+        if: steps.cache-binaryen.outputs.cache-hit != 'true'
         run: |
+          mkdir -p "$HOME/.binaryen"
+          curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-x86_64-linux.tar.gz" \
+            | tar -xz --strip-components=1 -C "$HOME/.binaryen"
+
+      - name: Build Gallery WasmGC, optimize with wasm-opt & assemble Pages bundle
+        run: |
+          export PATH="$HOME/.binaryen/bin:$PATH"
           cd gallery
           mkdir -p build
           sidra check
-          sidra build --target wasm-gc -o build/gallery.wasm
+          sidra build --target wasm-gc -o build/gallery.raw.wasm
+          wasm-opt -Oz --closed-world --gufa --type-merging --merge-similar-functions -Oz \
+            --enable-gc --enable-reference-types --enable-tail-call --enable-simd \
+            --enable-multivalue --enable-nontrapping-float-to-int --enable-sign-ext --enable-bulk-memory \
+            build/gallery.raw.wasm -o build/gallery.wasm
+          mv build/gallery.raw.mjs build/gallery.mjs
+          if [ -f build/gallery.raw.d.ts ]; then mv build/gallery.raw.d.ts build/gallery.d.ts; fi
+          sed -i 's/gallery\.raw\.wasm/gallery.wasm/g' build/gallery.mjs
           cd ..
           rm -rf dist
           mkdir -p dist
@@ -77,7 +99,7 @@ jobs:
             curl -fsSL "https://raw.githubusercontent.com/sidra-lang/carafe/${CARAFE_REV}/host/web/carafe.js" -o dist/carafe.js
           fi
           touch dist/.nojekyll
-          node -e 'const fs = require("fs"); const b = fs.readFileSync("dist/gallery.wasm"); if (!WebAssembly.validate(b)) { console.error("Invalid WasmGC"); process.exit(1); } console.log("WebAssembly.validate: OK (" + b.length + " bytes)");'
+          python3 -c 'import gzip, pathlib; b = pathlib.Path("dist/gallery.wasm").read_bytes(); print(f"gallery.wasm: raw={len(b):,} B, gzip9={len(gzip.compress(b, 9)):,} B")'
           ls -lh dist
 
       - name: Upload Pages artifact

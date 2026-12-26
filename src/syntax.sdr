@@ -7,7 +7,7 @@
 use std.option.{Option, Some, None}
 use std.control.{(|>)}
 use std.list.listRev
-use std.str.{strTrim, strStartsWith, intToStr}
+use std.str.{strTrim, strStartsWith, strContains, intToStr}
 use std.vec.{Vec, vecNew, vecPush, vecLen, vecGet}
 use carafe.geom.{CursorPointer, maxFloat}
 use carafe.color.{Color, hex, transparent, withAlpha}
@@ -96,26 +96,28 @@ def toLowerAscii(s: String): String = {
     }
 }
 
+def wordInSet(setStr: String, w: String): Bool =
+    strLen(w) > 0 && !(strContains(w, " ")) && strContains(setStr, " " + w + " ")
+
 /// Normalize a fenced language tag (e.g. `"rs"`, `"TS"`, `"zsh"`) to a canonical tokenizer id.
 pub def normalizeSyntaxLang(raw: String): String = {
     let s = toLowerAscii(strTrim(raw));
-    if (s == "sdr" || s == "sidra") "sidra"
-    else if (s == "rs" || s == "rust") "rust"
-    else if (s == "js" || s == "jsx" || s == "mjs" || s == "cjs" || s == "javascript"
-          || s == "ts" || s == "tsx" || s == "mts" || s == "typescript") "js"
-    else if (s == "py" || s == "python" || s == "py3") "python"
-    else if (s == "go" || s == "golang") "go"
-    else if (s == "c" || s == "h" || s == "cpp" || s == "cc" || s == "cxx" || s == "hpp" || s == "c++") "c"
+    if (wordInSet(" sdr sidra ", s)) "sidra"
+    else if (wordInSet(" rs rust ", s)) "rust"
+    else if (wordInSet(" js jsx mjs cjs javascript ts tsx mts typescript ", s)) "js"
+    else if (wordInSet(" py python py3 ", s)) "python"
+    else if (wordInSet(" go golang ", s)) "go"
+    else if (wordInSet(" c h cpp cc cxx hpp c++ ", s)) "c"
     else if (s == "swift") "swift"
-    else if (s == "sh" || s == "bash" || s == "zsh" || s == "shell" || s == "console" || s == "fish") "shell"
-    else if (s == "json" || s == "jsonc") "json"
+    else if (wordInSet(" sh bash zsh shell console fish ", s)) "shell"
+    else if (wordInSet(" json jsonc ", s)) "json"
     else if (s == "toml") "toml"
-    else if (s == "yaml" || s == "yml") "yaml"
+    else if (wordInSet(" yaml yml ", s)) "yaml"
     else if (s == "sql") "sql"
-    else if (s == "html" || s == "htm" || s == "xml" || s == "svg") "html"
-    else if (s == "css" || s == "scss" || s == "less") "css"
-    else if (s == "diff" || s == "patch" || s == "udiff") "diff"
-    else if (s == "md" || s == "markdown") "markdown"
+    else if (wordInSet(" html htm xml svg ", s)) "html"
+    else if (wordInSet(" css scss less ", s)) "css"
+    else if (wordInSet(" diff patch udiff ", s)) "diff"
+    else if (wordInSet(" md markdown ", s)) "markdown"
     else s
 }
 
@@ -242,83 +244,32 @@ def flushSpans(
 
 def isKeyword(lang: String, w: String): Bool =
     if (lang == "sidra") {
-        w == "use" || w == "pub" || w == "def" || w == "let" || w == "data"
-        || w == "match" || w == "if" || w == "else" || w == "true" || w == "false"
-        || w == "for" || w == "in" || w == "while" || w == "cell" || w == "verified"
-        || w == "requires" || w == "ensures" || w == "invariant" || w == "decreases"
-        || w == "instance" || w == "concept" || w == "effect" || w == "with"
-        || w == "return" || w == "import" || w == "as"
+        wordInSet(" use pub def let data match if else true false for in while cell verified requires ensures invariant decreases instance concept effect with return import as ", w)
     } else if (lang == "rust") {
-        w == "fn" || w == "let" || w == "mut" || w == "pub" || w == "struct" || w == "enum"
-        || w == "impl" || w == "trait" || w == "for" || w == "in" || w == "while" || w == "loop"
-        || w == "if" || w == "else" || w == "match" || w == "return" || w == "use" || w == "mod"
-        || w == "const" || w == "static" || w == "type" || w == "where" || w == "async" || w == "await"
-        || w == "move" || w == "ref" || w == "true" || w == "false" || w == "self" || w == "Self"
-        || w == "unsafe" || w == "extern" || w == "crate" || w == "super" || w == "as"
+        wordInSet(" fn let mut pub struct enum impl trait for in while loop if else match return use mod const static type where async await move ref true false self Self unsafe extern crate super as ", w)
     } else if (lang == "js") {
-        w == "const" || w == "let" || w == "var" || w == "function" || w == "return"
-        || w == "if" || w == "else" || w == "for" || w == "while" || w == "do" || w == "switch"
-        || w == "case" || w == "break" || w == "continue" || w == "default" || w == "class"
-        || w == "extends" || w == "new" || w == "this" || w == "super" || w == "import"
-        || w == "export" || w == "from" || w == "async" || w == "await" || w == "try"
-        || w == "catch" || w == "finally" || w == "throw" || w == "typeof" || w == "instanceof"
-        || w == "interface" || w == "type" || w == "enum" || w == "true" || w == "false"
-        || w == "null" || w == "undefined" || w == "void" || w == "as" || w == "of" || w == "in"
+        wordInSet(" const let var function return if else for while do switch case break continue default class extends new this super import export from async await try catch finally throw typeof instanceof interface type enum true false null undefined void as of in ", w)
     } else if (lang == "python") {
-        w == "def" || w == "class" || w == "return" || w == "if" || w == "elif" || w == "else"
-        || w == "for" || w == "while" || w == "in" || w == "not" || w == "and" || w == "or"
-        || w == "import" || w == "from" || w == "as" || w == "try" || w == "except" || w == "finally"
-        || w == "raise" || w == "with" || w == "yield" || w == "lambda" || w == "pass"
-        || w == "break" || w == "continue" || w == "async" || w == "await"
-        || w == "True" || w == "False" || w == "None" || w == "self"
+        wordInSet(" def class return if elif else for while in not and or import from as try except finally raise with yield lambda pass break continue async await True False None self ", w)
     } else if (lang == "go") {
-        w == "package" || w == "import" || w == "func" || w == "var" || w == "const" || w == "type"
-        || w == "struct" || w == "interface" || w == "map" || w == "chan" || w == "if" || w == "else"
-        || w == "for" || w == "range" || w == "switch" || w == "case" || w == "default"
-        || w == "return" || w == "defer" || w == "go" || w == "select" || w == "break"
-        || w == "continue" || w == "true" || w == "false" || w == "nil"
+        wordInSet(" package import func var const type struct interface map chan if else for range switch case default return defer go select break continue true false nil ", w)
     } else if (lang == "c") {
-        w == "if" || w == "else" || w == "for" || w == "while" || w == "do" || w == "switch"
-        || w == "case" || w == "default" || w == "break" || w == "continue" || w == "return"
-        || w == "struct" || w == "enum" || w == "union" || w == "typedef" || w == "const"
-        || w == "static" || w == "extern" || w == "inline" || w == "void" || w == "int"
-        || w == "char" || w == "float" || w == "double" || w == "bool" || w == "long"
-        || w == "unsigned" || w == "signed" || w == "sizeof" || w == "class" || w == "namespace"
-        || w == "template" || w == "auto" || w == "public" || w == "private" || w == "virtual"
-        || w == "true" || w == "false" || w == "NULL" || w == "nullptr"
+        wordInSet(" if else for while do switch case default break continue return struct enum union typedef const static extern inline void int char float double bool long unsigned signed sizeof class namespace template auto public private virtual true false NULL nullptr ", w)
     } else if (lang == "swift") {
-        w == "func" || w == "let" || w == "var" || w == "struct" || w == "class" || w == "enum"
-        || w == "protocol" || w == "extension" || w == "import" || w == "if" || w == "else"
-        || w == "guard" || w == "switch" || w == "case" || w == "default" || w == "for"
-        || w == "in" || w == "while" || w == "return" || w == "throws" || w == "throw"
-        || w == "try" || w == "catch" || w == "async" || w == "await" || w == "public"
-        || w == "private" || w == "internal" || w == "static" || w == "self" || w == "Self"
-        || w == "true" || w == "false" || w == "nil"
+        wordInSet(" func let var struct class enum protocol extension import if else guard switch case default for in while return throws throw try catch async await public private internal static self Self true false nil ", w)
     } else if (lang == "shell") {
-        w == "if" || w == "then" || w == "else" || w == "elif" || w == "fi" || w == "for"
-        || w == "in" || w == "do" || w == "done" || w == "while" || w == "case" || w == "esac"
-        || w == "function" || w == "return" || w == "export" || w == "local" || w == "echo"
-        || w == "exit" || w == "set" || w == "cd" || w == "true" || w == "false"
+        wordInSet(" if then else elif fi for in do done while case esac function return export local echo exit set cd true false ", w)
     } else if (lang == "sql") {
-        let lw = toLowerAscii(w);
-        lw == "select" || lw == "from" || lw == "where" || lw == "insert" || lw == "into"
-        || lw == "values" || lw == "update" || lw == "set" || lw == "delete" || lw == "create"
-        || lw == "table" || lw == "index" || lw == "drop" || lw == "alter" || lw == "join"
-        || lw == "left" || lw == "right" || lw == "inner" || lw == "outer" || lw == "on"
-        || lw == "group" || lw == "by" || lw == "order" || lw == "having" || lw == "limit"
-        || lw == "offset" || lw == "as" || lw == "and" || lw == "or" || lw == "not"
-        || lw == "null" || lw == "is" || lw == "in" || lw == "distinct" || lw == "count"
-        || lw == "sum" || lw == "asc" || lw == "desc" || lw == "true" || lw == "false"
-    } else if (lang == "json" || lang == "toml" || lang == "yaml") {
-        w == "true" || w == "false" || w == "null" || w == "nil"
+        wordInSet(" select from where insert into values update set delete create table index drop alter join left right inner outer on group by order having limit offset as and or not null is in distinct count sum asc desc true false ", toLowerAscii(w))
+    } else if (wordInSet(" json toml yaml ", lang)) {
+        wordInSet(" true false null nil ", w)
     } else false
 
 def hashComments(lang: String): Bool =
-    lang == "python" || lang == "shell" || lang == "toml" || lang == "yaml"
+    wordInSet(" python shell toml yaml ", lang)
 
 def slashComments(lang: String): Bool =
-    lang == "sidra" || lang == "rust" || lang == "js" || lang == "go"
-    || lang == "c" || lang == "swift" || lang == "css"
+    wordInSet(" sidra rust js go c swift css ", lang)
 
 def highlightDiff(code: String, pal: SyntaxPalette): List TextSpan = {
     let out: Vec TextSpan = vecNew();

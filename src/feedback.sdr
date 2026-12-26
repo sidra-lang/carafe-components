@@ -10,7 +10,7 @@
 
 use std.option.{Option, Some, None}
 use std.control.{(|>)}
-use std.math.{sin, cos, pi, isFinite}
+use std.math.{sin, cos, pi, isFinite, abs}
 use std.str.{intToStr}
 use carafe.geom.{Rect, rect, edgesZero, maxFloat, minFloat, clampFloat}
 use carafe.color.{Color, transparent, withAlpha}
@@ -18,7 +18,7 @@ use carafe.reactive.Env
 use carafe.signal.{Signal, Live, signal, get, peek, setEq, bindLive, withOwner, (:=)}
 use carafe.anim.{Instant, Linear, LoopRepeat, LoopPingPong, easeOut, animate, animLoopFps, getAnim, reducedMotion}
 use carafe.paint.{Painter, drawQuad, drawLine}
-use carafe.tree.{TreeNode, nodeEnsureOwner, nodeOpacity, nodeIsLayer, setNodeOpacity, setNodeCustomPaint, setNodeCustomPaintCacheable, markNodePaintDirty, markLayerTransformDirty}
+use carafe.tree.{TreeNode, nodeEnsureOwner, nodeOpacity, nodeIsLayer, setNodeOpacity, setNodeCustomPaint, setNodeCustomPaintCacheable, markNodePaintDirty, markLayerTransformDirty, promoteNodeLayer, demoteNodeLayer}
 use carafe.view.{
     View, withNode,
     fillW, fillH, growW, width, height, minHeight, padXY, padTRBL, gap,
@@ -142,8 +142,16 @@ def isFeedbackReducedMotion(): Bool = {
     reducedMotion() || th.reducedMotion || th.motion.reducedMotion
 }
 
-def pulseOpacityMod(alphaFn: () -> Float): View -> View = (v: View) -> withNode(v, n ->
-    withOwner(nodeEnsureOwner(n), () -> bindLive(alphaFn, raw -> {
+def syncFeedbackLayer(v: View, n: TreeNode, active: Bool): Void =
+    if (active) {
+        if (!(nodeIsLayer(n))) { promoteNodeLayer(v.tree, v.id) }
+    } else {
+        if (nodeIsLayer(n)) { demoteNodeLayer(v.tree, v.id) }
+    }
+
+def pulseOpacityMod(activeFn: () -> Bool, alphaFn: () -> Float): View -> View = (v: View) -> withNode(v, n -> {
+    withOwner(nodeEnsureOwner(n), () -> bindLive(() -> (activeFn(), alphaFn()), ((active, raw)) -> {
+        syncFeedbackLayer(v, n, active);
         let a = clampFloat(0.0, 1.0, raw);
         if (nodeOpacity(n) != a) {
             setNodeOpacity(n, a);
@@ -154,7 +162,7 @@ def pulseOpacityMod(alphaFn: () -> Float): View -> View = (v: View) -> withNode(
             }
         }
     }))
-)
+})
 
 // ============================================================================
 // 1. Progress (Linear Bar & Circular Ring, Determinate & Indeterminate)
@@ -309,11 +317,21 @@ instance IntoView ProgressSpec {
                         }
                     }
                 }) |> fillW |> height(th) |> clip;
-                let track = withNode(track0, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () -> {
-                    bindLive(() -> (curRatio(), (sp.indeterminateFn)(), getAnim(phase), (useTheme()).isDark), _ ->
-                        markNodePaintDirty(track0.tree, track0.id)
-                    )
-                }));
+                let track = withNode(track0, (n: TreeNode) -> {
+                    withOwner(nodeEnsureOwner(n), () -> {
+                        bindLive(() -> {
+                            let ind = (sp.indeterminateFn)();
+                            let rm = isFeedbackReducedMotion();
+                            let cur = curRatio();
+                            let tgt = progressClampRatio((sp.valueFn)(), sp.maxVal);
+                            let moving = !(rm) && (ind || abs(cur - tgt) > 0.0005);
+                            (cur, ind, moving, if (ind && !(rm)) getAnim(phase) else 0.0, (useTheme()).isDark)
+                        }, ((_, _, moving, _, _)) -> {
+                            syncFeedbackLayer(track0, n, moving);
+                            markNodePaintDirty(track0.tree, track0.id)
+                        })
+                    })
+                });
                 if (sp.showLabel || strLen(sp.labelText) > 0) {
                     col([
                         row([
@@ -352,11 +370,21 @@ instance IntoView ProgressSpec {
                         }
                     }
                 }) |> width(d) |> height(d);
-                let ring = withNode(ring0, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () -> {
-                    bindLive(() -> (curRatio(), (sp.indeterminateFn)(), getAnim(phase), (useTheme()).isDark), _ ->
-                        markNodePaintDirty(ring0.tree, ring0.id)
-                    )
-                }));
+                let ring = withNode(ring0, (n: TreeNode) -> {
+                    withOwner(nodeEnsureOwner(n), () -> {
+                        bindLive(() -> {
+                            let ind = (sp.indeterminateFn)();
+                            let rm = isFeedbackReducedMotion();
+                            let cur = curRatio();
+                            let tgt = progressClampRatio((sp.valueFn)(), sp.maxVal);
+                            let moving = !(rm) && (ind || abs(cur - tgt) > 0.0005);
+                            (cur, ind, moving, if (ind && !(rm)) getAnim(phase) else 0.0, (useTheme()).isDark)
+                        }, ((_, _, moving, _, _)) -> {
+                            syncFeedbackLayer(ring0, n, moving);
+                            markNodePaintDirty(ring0.tree, ring0.id)
+                        })
+                    })
+                });
                 if (sp.showLabel || strLen(sp.labelText) > 0) {
                     row([
                         ring,
@@ -434,9 +462,14 @@ instance IntoView SpinnerSpec {
             let start = if (isFeedbackReducedMotion()) 0.0 - pi() * 0.5 else getAnim(phase) * twoPi - pi() * 0.5;
             drawThinArc(p, cx, cy, rad, start, twoPi * 0.28, sw, arcCol, 14)
         }) |> width(d) |> height(d);
-        let v1 = withNode(v0, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () ->
-            bindLive(() -> getAnim(phase), _ -> markNodePaintDirty(v0.tree, v0.id))
-        ));
+        let v1 = withNode(v0, (n: TreeNode) -> {
+            withOwner(nodeEnsureOwner(n), () ->
+                bindLive(() -> (!(isFeedbackReducedMotion()), getAnim(phase)), ((active, _)) -> {
+                    syncFeedbackLayer(v0, n, active);
+                    markNodePaintDirty(v0.tree, v0.id)
+                })
+            )
+        });
         let v2 = v1 |> ariaLabel(sp.label) |> ariaRole("status") |> ariaBusy(true);
         if (strLen(sp.tid) > 0) v2 |> testId(sp.tid) else v2
     }
@@ -525,8 +558,9 @@ instance IntoView SkeletonSpec {
         let base = emptyBox() |> height(sp.h) |> bg(T.surfaceSubtle) |> radius(radTok);
         let sized = if (sp.isFillW) base |> fillW else base |> width(sp.w);
         let pulsed = if (sp.animated) {
-            sized |> pulseOpacityMod(() ->
-                if (isFeedbackReducedMotion()) 0.82 else 0.52 + 0.44 * clampFloat(0.0, 1.0, getAnim(pulse))
+            sized |> pulseOpacityMod(
+                () -> !(isFeedbackReducedMotion()),
+                () -> if (isFeedbackReducedMotion()) 0.82 else 0.52 + 0.44 * clampFloat(0.0, 1.0, getAnim(pulse))
             )
         } else sized;
         if (strLen(sp.tid) > 0) pulsed |> testId(sp.tid) else pulsed

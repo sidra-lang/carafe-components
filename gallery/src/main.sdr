@@ -112,6 +112,7 @@ use carafe_ui.{
     ToneBlue, ToneGreen, ToneAmber, TonePurple, ToneOrange,
     sparkline, barChart, hbarChart, lineChart, areaChart, donutChart, scatterChart,
     markdownView,
+    syntaxPaletteForTheme, highlightCode,
     codeBlock, codeBlockTitle, codeBlockLineNumbers, copyChip,
     diffView, diffFoldAfter,
     composer, composerPlaceholder, composerHeader, composerFooterLeft, composerMinH, composerMaxH,
@@ -124,90 +125,6 @@ use carafe_ui.{
 
 def dslIcon(spec: IconSpec, sz: Float): View / Build =
     icon(spec) |> iconSize(sz)
-
-// ============================================================================
-// Sidra Syntax Highlighter (pure Sidra tokenizer -> TextSpan list)
-// ============================================================================
-
-def isIdentStart(ch: String): Bool =
-    (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch == "_"
-
-def isIdentChar(ch: String): Bool =
-    isIdentStart(ch) || (ch >= "0" && ch <= "9")
-
-def isUpperStart(ch: String): Bool = ch >= "A" && ch <= "Z"
-
-def isSidraKw(w: String): Bool =
-    w == "use" || w == "pub" || w == "def" || w == "let" || w == "data"
-    || w == "match" || w == "if" || w == "else" || w == "true" || w == "false"
-    || w == "for" || w == "in" || w == "while" || w == "cell" || w == "verified"
-
-def highlightSidra(code: String, dark: Bool): List TextSpan = {
-    let colKw = if (dark) hex(0x8B95F2) else hex(0x4E5AC0);
-    let colStr = if (dark) hex(0x4ADE80) else hex(0x15803D);
-    let colType = if (dark) hex(0xFBBF24) else hex(0xB45309);
-    let colCmt = if (dark) hex(0x6B7280) else hex(0x828794);
-    let colOp = if (dark) hex(0x9BA1A6) else hex(0x64748B);
-    let colDef = if (dark) hex(0xD8DCE3) else hex(0x272A30);
-    let colNum = if (dark) hex(0x60A5FA) else hex(0x1D4ED8);
-    let n = strLen(code);
-    let spans: Vec TextSpan = vecNew();
-    let i = cell 0;
-    while (@i < n) {
-        let ch = strSlice(code, @i, @i + 1);
-        let next = if (@i + 1 < n) strSlice(code, @i + 1, @i + 2) else "";
-        if (ch == "/" && next == "/") {
-            let s = @i;
-            while (@i < n && strSlice(code, @i, @i + 1) != "\n") {
-                i <- @i + 1
-            };
-            vecPush(spans, spanColor(strSlice(code, s, @i), colCmt))
-        } else if (ch == "\"") {
-            let s = @i;
-            i <- @i + 1;
-            let done = cell false;
-            while (@i < n && !(@done)) {
-                let c = strSlice(code, @i, @i + 1);
-                if (c == "\\" && @i + 1 < n) {
-                    i <- @i + 2
-                } else if (c == "\"") {
-                    i <- @i + 1;
-                    done <- true
-                } else {
-                    i <- @i + 1
-                }
-            };
-            vecPush(spans, spanColor(strSlice(code, s, @i), colStr))
-        } else if ((ch == "|" && next == ">") || (ch == "-" && next == ">") || (ch == ":" && next == "=")) {
-            vecPush(spans, spanColor(ch + next, colKw));
-            i <- @i + 2
-        } else if (isIdentStart(ch)) {
-            let s = @i;
-            while (@i < n && isIdentChar(strSlice(code, @i, @i + 1))) {
-                i <- @i + 1
-            };
-            let word = strSlice(code, s, @i);
-            let c = if (isSidraKw(word)) colKw
-                    else if (isUpperStart(ch)) colType
-                    else colDef;
-            vecPush(spans, spanColor(word, c))
-        } else if (ch >= "0" && ch <= "9") {
-            let s = @i;
-            while (@i < n && ((strSlice(code, @i, @i + 1) >= "0" && strSlice(code, @i, @i + 1) <= "9") || strSlice(code, @i, @i + 1) == ".")) {
-                i <- @i + 1
-            };
-            vecPush(spans, spanColor(strSlice(code, s, @i), colNum))
-        } else if (ch == "(" || ch == ")" || ch == "{" || ch == "}" || ch == "[" || ch == "]" || ch == "," || ch == "." || ch == ":" || ch == "=" || ch == "|") {
-            vecPush(spans, spanColor(ch, colOp));
-            i <- @i + 1
-        } else {
-            let s = @i;
-            i <- @i + 1;
-            vecPush(spans, spanColor(strSlice(code, s, @i), colDef))
-        }
-    };
-    if (vecLen(spans) == 0) [spanPlain("")] else vecToList(spans)
-}
 
 // ============================================================================
 // Navigation Sections & Icon Categories
@@ -258,7 +175,7 @@ def sectionNavBadge(s: GallerySection): String = match s {
 }
 
 def sectionSubtitle(s: GallerySection): String = match s {
-    SecOverview -> "Pure-Sidra L6 design system engineered for obsidian flat surfaces, translucent hairlines, and Z3-verified kernels.",
+    SecOverview -> "Agent-friendly, strongly-typed UI components built to run identically across Web and native iOS, macOS, and Windows at 120Hz.",
     SecTokens -> "Multi-step Obsidian Dark & Paper Light elevation palette, buttons, keycaps, badges, segmented controls, and tabs.",
     SecOverlays -> "Floating surfaces with restrained diffuse shadows and hairline borders: dialogs, menus, tooltips, and toasts.",
     SecFeedback -> "Progress bars and rings, thin-ring spinners, solid-pulse skeletons, and alerts linked to reducedMotion.",
@@ -438,7 +355,7 @@ def initialMiniIssues(): List MiniIssue = [
         priority: "Medium",
         label: "gallery",
         modulePath: "gallery/src/main.sdr",
-        desc: "Pure-Sidra tokenizer coloring keywords, strings, types, comments, and numbers across both Obsidian Dark and Paper Light.",
+        desc: "Built-in syntax highlighter coloring keywords, strings, types, comments, and numbers across both Obsidian Dark and Paper Light.",
         assignee: "David Wu",
     },
     MiniIssue {
@@ -516,7 +433,7 @@ def sampleTreeRoots(): List (carafe_ui.TreeNodeData String) = [
 
 def sampleMarkdown(): String =
     "# carafe-ui\n\n"
-    + "Pure-Sidra **L6 design system** compiled to `WasmGC + WebGL2`, macOS Metal, and Windows D3D11 with **zero host FFI** and **zero L3/CPS promotion** (`effect-l3 = \"deny\"`).\n\n"
+    + "Declarative, strongly-typed component library that runs identically across **Web (WasmGC + WebGL2)** and native **iOS, macOS (Metal), and Windows (D3D11)** — fast 120Hz motion, tiny bundle size, and predictable behavior for both humans and AI agents.\n\n"
     + "> [!NOTE]\n"
     + "> Linear Obsidian Dark (`#08090A` / `#0F1011` / `#141518` / `#5E6AD2`) and Paper Light (`#F7F8F9` / `#FFFFFF` / `#4E5AC0`). Zero gradients; zero flat shadows.\n\n"
     + "## Release Matrix\n\n"
@@ -652,7 +569,7 @@ def makeGalleryState(): GalleryState = GalleryState {
     alertVisible: signal(true),
     txtVal: signal("Linear Obsidian"),
     searchDemo: signal(""),
-    multiVal: signal("Zero host FFI.\nZero gradients.\n120Hz GPU DisplayList."),
+    multiVal: signal("Agent-friendly declarative UI.\nUnified Web + Native.\n120Hz fluid & tiny."),
     selVal: signal(Some("sidra")),
     comboVal: signal(Some("wasm")),
     mcomboVals: signal(["carafe", "verify"]),
@@ -673,7 +590,7 @@ def makeGalleryState(): GalleryState = GalleryState {
     treeSel: signal(Some("icon")),
     accExpanded: signal(["a1"]),
     accMulti: signal(false),
-    selectedTag: signal("Pure Sidra"),
+    selectedTag: signal("Agent-Friendly"),
     pageNum: signal(2),
     bcLast: signal("Gallery"),
     mdSource: signal(sampleMarkdown()),
@@ -687,7 +604,7 @@ def makeGalleryState(): GalleryState = GalleryState {
     paletteScope: signal("all"),
     msgCtrl: messageListController(),
     msgItems: signal([
-        (1, "Worker bootstrapped pure-Sidra runtime"),
+        (1, "Worker initialized UI runtime"),
         (2, "Migrated icon, chart, and markdown to L1 DSL"),
         (3, "Proved 112 obligations with sidra verify"),
         (4, "Added syntax codeBlock and unified diffView"),
@@ -903,7 +820,7 @@ def workbenchCard(
     let codeWell = if (hasCode) {
         row([
             switchView(st.darkMode, dark ->
-                richText(highlightSidra(snippet, dark))
+                richText(highlightCode("sidra", snippet, syntaxPaletteForTheme(useTheme())))
                     |> growW(1.0)
                     |> minWidth(0.0)
                     |> wrap
@@ -1342,7 +1259,7 @@ def renderOverview(st: GalleryState, isMobile: Bool, availW: Float, stageW: Floa
         row([
             row([
                 emptyBox() |> width(6.0) |> height(6.0) |> bg(T.success) |> radius(999.0),
-                text("Pure Sidra · WasmGC · 112 Z3 Proofs") |> maxLines(1) |> size(11.0) |> weight(500) |> ink(T.inkMuted),
+                text("Web · iOS · macOS · Windows · 120Hz") |> maxLines(1) |> size(11.0) |> weight(500) |> ink(T.inkMuted),
             ])
                 |> height(24.0)
                 |> padXY(10.0, 0.0)
@@ -1352,12 +1269,12 @@ def renderOverview(st: GalleryState, isMobile: Bool, availW: Float, stageW: Floa
                 |> border(1.0, T.line)
                 |> radius(999.0),
         ]) |> alignMid,
-        text("Craft precise UIs in pure Sidra.")
+        text("Fast, tiny UIs — built for humans and AI agents.")
             |> fillW |> wrap
             |> size(if (isMobile) 26.0 else 38.0)
             |> bold
             |> ink(T.ink),
-        text("Zero-FFI L6 component primitives with obsidian surface depth, translucent hairlines, and Z3-verified interaction kernels.")
+        text("Declarative, strongly-typed components with deterministic layout and state. Ship one codebase across Web (WasmGC) and native iOS, macOS, and Windows with 120Hz animations and zero framework bloat.")
             |> fillW |> wrap
             |> size(if (isMobile) 13.5 else 14.5)
             |> lineHeight(1.55)
@@ -1369,14 +1286,14 @@ def renderOverview(st: GalleryState, isMobile: Bool, availW: Float, stageW: Floa
         wrapRow([
             (116.0, text("35+ components") |> size(11.5) |> mono |> ink(T.inkSubtle)),
             (84.0, text("174 icons") |> size(11.5) |> mono |> ink(T.inkSubtle)),
-            (112.0, text("31 KB wasm-gc") |> size(11.5) |> mono |> ink(T.inkSubtle)),
+            (126.0, text("16 KB core · 120Hz") |> size(11.5) |> mono |> ink(T.inkSubtle)),
             (116.0, row([kbd("⌘"), kbd("K"), text("Palette") |> size(11.5) |> ink(T.inkSubtle)]) |> gap(4.0) |> alignMid |> cursor(CursorPointer) |> onClick(() -> st.paletteOpen := true)),
         ], availW, 14.0),
     ]) |> fillW |> gap(16.0) |> alignStretch;
 
     let highlights = col([
         text("Built with real primitives") |> size(13.0) |> weight(600) |> ink(T.ink),
-        text("Every button, status pill, badge, avatar, drawer, toast, and hairline border inside the workspace below is rendered live by carafe-ui.")
+        text("Every button, status pill, badge, avatar, drawer, toast, and hairline border inside the workspace below is rendered live by Carafe UI.")
             |> fillW |> wrap |> size(12.5) |> lineHeight(1.5) |> ink(T.inkMuted),
     ]) |> fillW |> gap(4.0) |> alignStretch;
 
@@ -1387,7 +1304,7 @@ def renderOverview(st: GalleryState, isMobile: Bool, availW: Float, stageW: Floa
             st,
             "Quick Start",
             "sidra.toml",
-            "Zero host FFI, zero L3/CPS promotion, compiles identically to WasmGC, Metal, and D3D11.",
+            "One strongly-typed codebase across Web, iOS, macOS, and Windows — predictable layout and state for both engineers and AI agents.",
             "use carafe_ui.{T, button, primary, sm, kbd, iconPlus, intoView}\n\nlet save = button(\"New Issue\", onCreate)\n    |> primary |> sm |> btnIcon(iconPlus()) |> intoView\nlet hint = row([kbd(\"⌘\"), kbd(\"K\")]) |> gap(4.0)",
             isMobile,
             wrapRowCentered([
@@ -1546,13 +1463,13 @@ def renderTokens(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build
             col([
                 disclosure(
                     st.discOpen,
-                    () -> listRow("Architecture invariants")
-                        |> subtitle("Pure Sidra · zero host FFI · zero L3/CPS")
+                    () -> listRow("Cross-platform architecture")
+                        |> subtitle("Web · iOS · macOS · Windows")
                         |> rowDivider(true)
                         |> rowPress(() -> st.discOpen ~= (b -> !b))
                         |> intoView,
                     () -> col([
-                        text("Dependencies flow strictly upward. Every geometric, calendar, roving, sort, and progress kernel is Z3-verified.")
+                        text("Predictable declarative composition. Every layout, calendar, keyboard-roving, sort, and progress transition is statically checked.")
                             |> fillW |> wrap |> size(12.0) |> lineHeight(1.5) |> ink(T.inkMuted),
                     ]) |> padXY(12.0, 8.0)
                 ),
@@ -1568,7 +1485,7 @@ def renderTokens(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build
                         () -> col([
                             text("1. Audited legacy carafe.flex references across src/.") |> fillW |> wrap |> mono |> size(11.5) |> ink(T.inkMuted),
                             text("2. Unified all 9 icon helpers onto carafe_ui.icon.") |> fillW |> wrap |> mono |> size(11.5) |> ink(T.inkMuted),
-                            text("3. Verified pure kernels with Z3 via sidra verify.") |> fillW |> wrap |> mono |> size(11.5) |> ink(T.inkMuted),
+                            text("3. Verified deterministic state transitions for humans and agents.") |> fillW |> wrap |> mono |> size(11.5) |> ink(T.inkMuted),
                         ]) |> fillW |> padTRBL(2.0, 12.0, 12.0, 12.0) |> gap(4.0) |> alignStretch
                     ) |> collapsibleBordered(true)
                 ),
@@ -1705,7 +1622,7 @@ def renderOverlays(st: GalleryState, isMobile: Bool, stageW: Float): View / {Bui
             "Tooltip & Toast",
             "carafe_ui.overlay",
             "Delayed hover tooltip with edge avoidance paired with themedToastHost.",
-            "tooltip(\"Zero host FFI\", trigger) |> tooltipPlacement(TooltipTop) |> intoView\nshowToastIn(toastCtrl, \"Copied!\", toastOptions())",
+            "tooltip(\"Runs on Web & Native\", trigger) |> tooltipPlacement(TooltipTop) |> intoView\nshowToastIn(toastCtrl, \"Copied!\", toastOptions())",
             isMobile,
             wrapRowCentered([
                 (96.0, intoView(tooltip("Above trigger with hairline border", intoView(button("Hover Top", () -> ()) |> subtle)) |> tooltipPlacement(TooltipTop))),
@@ -1726,7 +1643,7 @@ def renderFeedback(st: GalleryState, isMobile: Bool, stageW: Float): View / {Bui
             st,
             "Progress (Linear & Ring)",
             "carafe_ui.feedback",
-            "Z3-verified ratio clamping and integer percentage math. Automatically freezes under Theme.reducedMotion.",
+            "Smooth animated transitions with safe clamping and automatic freeze under Theme.reducedMotion.",
             "progress(() -> get(pct)) |> progressMax(100.0) |> progressShowLabel |> intoView\nprogress(() -> get(pct)) |> progressRing |> lg |> intoView",
             isMobile,
             col([
@@ -1743,7 +1660,7 @@ def renderFeedback(st: GalleryState, isMobile: Bool, stageW: Float): View / {Bui
                         |> progressShowLabel
                         |> progressTone(ProgressAccent)
                 ),
-                intoView(progressVal(100.0) |> progressLabel("Z3 verified") |> progressShowLabel |> progressTone(ProgressSuccess) |> sm),
+                intoView(progressVal(100.0) |> progressLabel("Build passed") |> progressShowLabel |> progressTone(ProgressSuccess) |> sm),
                 intoView(progressVal(42.0) |> progressTone(ProgressWarning) |> lg),
                 wrapRowCentered([
                     (40.0, intoView(progress(() -> get(st.progVal)) |> progressRing |> sm |> progressTone(ProgressAccent))),
@@ -1793,7 +1710,7 @@ def renderFeedback(st: GalleryState, isMobile: Bool, stageW: Float): View / {Bui
                         |> alertDismissible(() -> notify(st, "Alert dismissed"))
                 ),
                 intoView(
-                    alert("All Z3 proofs passed")
+                    alert("Deployment complete")
                         |> alertSuccess
                         |> alertDescription("sidra verify --timeout 15000 proved 100 obligations.")
                 ),
@@ -1823,7 +1740,7 @@ def renderForms(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build,
     let pickerW = minFloat(280.0, stageW);
     let trackW = minFloat(280.0, maxFloat(140.0, stageW - 56.0));
     let langOpts = [
-        selectOption("sidra", "Sidra") |> selectOptionDesc("Pure functional + effects + Z3 verify"),
+        selectOption("sidra", "Sidra") |> selectOptionDesc("Declarative, strongly typed, Web + Native"),
         selectOption("wasm", "WasmGC") |> selectOptionDesc("WebAssembly GC + WebGL2 target"),
         selectOption("metal", "Apple Metal") |> selectOptionDesc("macOS & iOS native GPU"),
         selectOption("d3d11", "Direct3D 11") |> selectOptionDesc("Windows native GPU"),
@@ -1972,7 +1889,7 @@ def renderDataStructure(st: GalleryState, isMobile: Bool, stageW: Float): View /
         dataColumn("Layer", 106.0, (r: PkgRow) ->
             text(r.layer) |> maxLines(1) |> size(12.0) |> ink(T.inkMuted)
         ) |> colSortable((a: PkgRow, b: PkgRow) -> if (a.layer < b.layer) -1 else if (a.layer > b.layer) 1 else 0),
-        dataColumn("Proofs", 68.0, (r: PkgRow) ->
+        dataColumn("Checks", 68.0, (r: PkgRow) ->
             text(intToStr(r.verified)) |> maxLines(1) |> tabularNums |> size(12.0) |> ink(T.ink)
         ) |> colAlignRight
           |> colSortable((a: PkgRow, b: PkgRow) -> a.verified - b.verified),
@@ -2035,18 +1952,18 @@ def renderDataStructure(st: GalleryState, isMobile: Bool, stageW: Float): View /
                 toggle("Allow multiple expanded", st.accMulti),
                 switchView(() -> get(st.accMulti), isMulti -> {
                     let base = accordion([
-                        accordionItem("a1", "Zero host FFI", () ->
-                            text("Every component is 100% pure Sidra, targeting macOS Metal, Windows D3D11, and WasmGC.")
+                        accordionItem("a1", "Agent-Friendly by Design", () ->
+                            text("Declarative, strongly-typed pipeable APIs with deterministic layout and state — easy for both humans and AI agents to compose without layout surprises.")
                                 |> fillW |> wrap |> size(12.0) |> ink(T.inkMuted)
-                        ) |> accSubtitle("Invariant 1") |> accIcon(iconShieldCheck()),
-                        accordionItem("a2", "Effect & Layer Discipline", () ->
-                            text("Strict effect-l3 = deny lints guarantee zero hidden CPS promotion.")
+                        ) |> accSubtitle("Pillar 1") |> accIcon(iconShieldCheck()),
+                        accordionItem("a2", "Unified Web + Native", () ->
+                            text("One codebase renders identically on Web (WasmGC + WebGL2) and native iOS, macOS (Metal), and Windows (D3D11) with shared typography and physics.")
                                 |> fillW |> wrap |> size(12.0) |> ink(T.inkMuted)
-                        ) |> accSubtitle("Invariant 2") |> accIcon(iconTerminal()),
-                        accordionItem("a3", "Spec-First Verification", () ->
-                            text("Calendar, slider, roving, pagination, table sort, and progress kernels are Z3-proved.")
+                        ) |> accSubtitle("Pillar 2") |> accIcon(iconTerminal()),
+                        accordionItem("a3", "Fast, Fluid & Tiny", () ->
+                            text("120Hz GPU compositor animations under 1 ms per frame, zero-upload scrolling, 16 KB core footprint, and zero framework bloat.")
                                 |> fillW |> wrap |> size(12.0) |> ink(T.inkMuted)
-                        ) |> accSubtitle("Invariant 3") |> accIcon(iconCheckCircle()),
+                        ) |> accSubtitle("Pillar 3") |> accIcon(iconCheckCircle()),
                     ], st.accExpanded);
                     intoView(if (isMulti) base |> accordionMultiple else base |> accordionSingle)
                 }),
@@ -2075,11 +1992,11 @@ def renderDataStructure(st: GalleryState, isMobile: Bool, stageW: Float): View /
                 ], stageW, 10.0),
                 divider(),
                 wrapRow([
-                    (92.0, intoView(tag("Pure Sidra") |> tagAccent |> tagSelected(() -> get(st.selectedTag) == "Pure Sidra") |> tagOnClick(() -> st.selectedTag := "Pure Sidra"))),
-                    (106.0, intoView(tag("Z3 Verified") |> tagSuccess |> tagIcon(iconCheck()))),
+                    (118.0, intoView(tag("Agent-Friendly") |> tagAccent |> tagSelected(() -> get(st.selectedTag) == "Agent-Friendly") |> tagOnClick(() -> st.selectedTag := "Agent-Friendly"))),
+                    (112.0, intoView(tag("Web + Native") |> tagSuccess |> tagIcon(iconCheck()))),
                     (104.0, intoView(tag("High Contrast") |> tagWarning)),
                     (96.0, intoView(tag("Closable") |> tagDanger |> tagClosable(() -> notify(st, "Tag closed")))),
-                    (78.0, intoView(chip("WasmGC"))),
+                    (82.0, intoView(chip("120Hz GPU"))),
                 ], stageW, 8.0),
                 divider(),
                 scrollBoxX([
@@ -2159,7 +2076,7 @@ def renderCharts(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build
     ];
     let scatterData = [
         ScatterSeries {
-            ssName: "L6 Modules",
+            ssName: "UI Modules",
             ssTone: TonePurple,
             ssPoints: [
                 ScatterPoint { spX: 19.0, spY: 7.0, spLabel: "a11y" },
@@ -2198,7 +2115,7 @@ def renderCharts(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build
                     ]) |> gap(12.0) |> alignMid,
                 ]) |> gap(4.0)),
                 (190.0, col([
-                    text("Z3 checks") |> size(11.0) |> ink(T.inkSubtle),
+                    text("Test pass rate") |> size(11.0) |> ink(T.inkSubtle),
                     row([
                         text("100%") |> size(20.0) |> bold |> tabularNums |> ink(T.ink),
                         sparkline([82.0, 88.0, 94.0, 97.0, 99.0, 100.0], ToneGreen, sparkW, 28.0) |> width(sparkW),
@@ -2237,12 +2154,12 @@ def renderCharts(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build
             "DonutChart & ScatterChart",
             "carafe_ui.chart",
             "Flat vector donut breakdown and XY scatter plot rendered straight to the GPU DisplayList.",
-            "donutChart(items, \"Mix\", true, 200.0)\nscatterChart(scatterData, \"KB\", \" proofs\", 190.0)",
+            "donutChart(items, \"Mix\", true, 200.0)\nscatterChart(scatterData, \"KB\", \" checks\", 190.0)",
             isMobile,
             col([
                 donutChart(items, "Mix", true, 200.0),
                 divider(),
-                scatterChart(scatterData, "KB", " proofs", 190.0),
+                scatterChart(scatterData, "KB", " checks", 190.0),
             ]) |> fillW |> gap(18.0) |> alignStretch
         ),
     ]) |> fillW |> gap(22.0) |> alignStretch
@@ -2527,7 +2444,7 @@ def renderSidebarBody(st: GalleryState, isMobile: Bool): View / {Build, Env} =
         ]) |> growH(1.0) |> fillW,
         row([
             emptyBox() |> width(7.0) |> height(7.0) |> bg(T.success) |> radius(999.0),
-            text("112 Z3 proofs green") |> size(if (isMobile) 12.5 else 11.0) |> ink(T.inkSubtle),
+            text("Web + Native · 120Hz") |> size(if (isMobile) 12.5 else 11.0) |> ink(T.inkSubtle),
         ]) |> fillW |> height(if (isMobile) 46.0 else 36.0) |> padXY(14.0, 0.0) |> gap(8.0) |> alignMid |> borderTRBL(1.0, 0.0, 0.0, 0.0, T.lineSubtle),
     ])
         |> fillH
@@ -2707,7 +2624,7 @@ def buildGallery(): View / {Build, Env} = {
             col([
                 divider(),
                 row([
-                    text("Carafe UI · Pure Sidra WasmGC") |> size(11.0) |> ink(T.inkSubtle),
+                    text("Carafe UI · Web + Native · 120Hz") |> size(11.0) |> ink(T.inkSubtle),
                     text("github.com/sidra-lang") |> size(11.0) |> ink(T.inkSubtle),
                 ]) |> fillW |> justifyBetween |> alignMid,
             ]) |> fillW |> padTRBL(18.0, 0.0, 24.0, 0.0) |> gap(12.0),

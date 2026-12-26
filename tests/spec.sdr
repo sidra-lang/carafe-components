@@ -793,8 +793,9 @@ def testNativeGpuCharts(): Void = {
     );
     assert(testerImageCount(t) == 0);
     let fb0 = testerFrame(t);
-    assert(fb0.quadCount > 100);
-    assert(fb0.lineCount >= 10);
+    assert(fb0.quadCount >= 20);
+    assert(fb0.quadCount < 120);
+    assert(fb0.lineCount >= 20);
     assert(fb0.textCount > 10);
     assert(testerHasDrawnText(t, "Carafe"));
     assert(testerHasDrawnText(t, "WebView"));
@@ -1356,18 +1357,24 @@ def testFeedbackQuartet(): Void = {
     pct := 88.0;
     let _ = testerStep(fT);
     assert(testerHasDrawnText(fT, "88%"));
+    let _ = testerSettleAnims(fT);
+    // Actively looping widgets (indeterminate progress, spinners, pulsing skeletons) stay promoted
+    // so Base Layer 0 does not repaint at 60Hz; determinate progress demotes on settle.
+    let loopLayers = testerActiveLayerCount(fT);
+    assert(loopLayers > 0);
 
-    // Verify alert action & dismiss with crossfadeReveal clean settle
+    // Verify alert action & dismiss with crossfadeReveal clean settle (0 leaked layers)
     assert(testerClickTag(fT, "fb-alert-dismiss"));
     assert(@alertDismissHits == 1);
     let _ = testerSettleAnims(fT);
     assert(get(alertVis) == false);
-    assert(testerActiveLayerCount(fT) == 0);
+    assert(testerActiveLayerCount(fT) == loopLayers);
 
-    // Reduced motion spinner renders cleanly without errors
+    // Reduced motion stops all loop animations and cleanly demotes every promoted layer
     testerSetReducedMotion(fT, true);
     testerAdvanceMs(fT, 120);
     assert(match testerFindTag(fT, "fb-spin-md") { Some(_) -> true, None -> false });
+    assert(testerActiveLayerCount(fT) == 0);
     testerSetReducedMotion(fT, false);
     printLn("[PASS] carafe_ui.feedback (progress linear/ring/indeterminate, spinner sm/md/lg, skeleton, alert/banner)")
 }

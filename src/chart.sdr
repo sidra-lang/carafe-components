@@ -15,7 +15,7 @@ use carafe.geom.{
 }
 use carafe.color.{Color, hex, transparent, withAlpha}
 use carafe.signal.{Signal, signal, peek, (:=)}
-use carafe.tree.{TreeNode, treeGetGen, nodeScreenLayoutRect, markNodePaintDirty}
+use carafe.tree.{TreeNode, treeGetGen, nodeScreenLayoutRect, markNodePaintDirty, promoteNodeLayer, demoteNodeLayer}
 use carafe.text.{FontSpec, FontSans, FontMono}
 use carafe.elevation.drawFloatingSurface
 use carafe.paint.{Painter, drawQuad, drawFillRect, drawLine, drawTextRun, drawIcon, iconFlagFill}
@@ -252,18 +252,6 @@ def nthStr(xs: List String, idx: Int): String = {
     @out
 }
 
-def absF(x: Float): Float = if (x < 0.0) 0.0 - x else x
-
-def sqrtF(x: Float): Float = if (x <= 0.0) 0.0 else {
-    let g = cell (if (x > 1.0) x * 0.5 else 1.0);
-    let k = cell 0;
-    while (@k < 10) {
-        g <- 0.5 * (@g + x / @g);
-        k <- @k + 1
-    };
-    @g
-}
-
 def drawDot(p: Painter, cx: Float, cy: Float, r: Float, fill: Color, stroke: Color, strokeW: Float): Void =
     drawQuad(
         p,
@@ -274,25 +262,16 @@ def drawDot(p: Painter, cx: Float, cy: Float, r: Float, fill: Color, stroke: Col
         r
     )
 
-/// Draw an anti-aliased arbitrary-angle segment across WebGL2 & Apple Metal
-/// (axis-aligned segments use a single `OP_LINE`; diagonal segments stamp SDF rounded stamps).
-def drawSegment(p: Painter, x1: Float, y1: Float, x2: Float, y2: Float, thickness: Float, col: Color): Void = {
-    let dx = x2 - x1;
-    let dy = y2 - y1;
-    if (absF(dx) < 0.5 || absF(dy) < 0.5) {
-        drawLine(p, x1, y1, x2, y2, thickness, col)
-    } else {
-        let len = sqrtF(dx * dx + dy * dy);
-        let stepPx = maxFloat(0.75, thickness * 0.45);
-        let steps = maxFloat(1.0, len / stepPx) |> floatToInt;
-        let r = thickness * 0.5;
-        let i = cell 0;
-        while (@i <= steps) {
-            let t = intToFloat(@i) / intToFloat(steps);
-            let cx = x1 + dx * t;
-            let cy = y1 + dy * t;
-            drawQuad(p, rect(cx - r, cy - r, thickness, thickness), col, transparent(), edgesZero(), r);
-            i <- @i + 1
+/// Draw a single anti-aliased arbitrary-angle segment via Carafe's native GPU SDF `OP_LINE`.
+def drawSegment(p: Painter, x1: Float, y1: Float, x2: Float, y2: Float, thickness: Float, col: Color): Void =
+    drawLine(p, x1, y1, x2, y2, thickness, col)
+
+def setChartLayerPromoted(chartView: Cell (Option View), promoted: Cell Bool, want: Bool): Void = {
+    if (want != @promoted) {
+        promoted <- want;
+        match @chartView {
+            Some(cv) -> if (want) promoteNodeLayer(cv.tree, cv.id) else demoteNodeLayer(cv.tree, cv.id),
+            None -> (),
         }
     }
 }
@@ -512,10 +491,12 @@ def renderCategoryChart(
     let hoverY: Signal Float = signal(0.0);
     let lastW: Cell Float = cell 320.0;
     let chartView: Cell (Option View) = cell None;
+    let promoted: Cell Bool = cell false;
 
     let setHover = (cat: Int, ly: Float) -> {
         let prev = peek(hoverCat);
         hoverY := ly;
+        setChartLayerPromoted(chartView, promoted, cat >= 0);
         if (cat != prev) {
             hoverCat := cat;
             match @chartView {
@@ -854,7 +835,9 @@ pub def donutChart(items: List ChartItem, centerLabel: String, isDonut: Bool, he
     let hoverIdx: Signal Int = signal(-1);
     let lastW: Cell Float = cell 360.0;
     let chartView: Cell (Option View) = cell None;
+    let promoted: Cell Bool = cell false;
     let setHov = (ni: Int) -> {
+        setChartLayerPromoted(chartView, promoted, ni >= 0);
         if (ni != peek(hoverIdx)) {
             hoverIdx := ni;
             match @chartView {
@@ -1128,6 +1111,7 @@ pub def scatterChart(series: List ScatterSeries, xUnit: String, yUnit: String, h
     let hovPt: Signal (Option (String, Float, Float, Color)) = signal(None);
     let lastRect: Cell Rect = cell rect(0.0, 0.0, 320.0, totalH);
     let chartView: Cell (Option View) = cell None;
+    let promoted: Cell Bool = cell false;
     let markChart = () -> match @chartView {
         Some(cv) -> markNodePaintDirty(cv.tree, cv.id),
         None -> (),
@@ -1340,13 +1324,13 @@ pub def scatterChart(series: List ScatterSeries, xUnit: String, yUnit: String, h
         |> bg(() -> theme().surface)
         |> border(1.0, () -> theme().border)
         |> radius(8.0)
-        |> onHover(entered -> if (!entered) { hovPt := None; markChart() })
-        |> onPointerMove(handleScatterAt)
+        |> onHover(entered -> if (!entered) { setChartLayerPromoted(chartView, promoted, false); hovPt := None; markChart() })
+        |> onPointerMove((lx, ly) -> { setChartLayerPromoted(chartView, promoted, true); handleScatterAt(lx, ly) })
         |> onDrag(
-            (sx, sy) -> scrubChartAt(chartView, sx, sy, handleScatterAt),
+            (sx, sy) -> { setChartLayerPromoted(chartView, promoted, true); scrubChartAt(chartView, sx, sy, handleScatterAt) },
             (_sx, _sy, curX, curY) -> scrubChartAt(chartView, curX, curY, handleScatterAt)
         )
-        |> onDragCancel(() -> { hovPt := None; markChart() });
+        |> onDragCancel(() -> { setChartLayerPromoted(chartView, promoted, false); hovPt := None; markChart() });
     chartView <- Some(v);
     v
 }
