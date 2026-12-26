@@ -568,8 +568,16 @@ instance IntoView SkeletonSpec {
 }
 
 /// Convenience multi-line text `skeletonLines` stack (last line intentionally shorter for natural rhythm).
+/// Consolidates all lines into a single promoted pulse layer to avoid per-line GPU layer overhead.
 pub def skeletonLines(count: Int): View / {Build, Env} = {
     let n = if (count < 1) 1 else count;
+    let pulse = animLoopFps(
+        () -> !(isFeedbackReducedMotion()),
+        900.0,
+        LoopPingPong,
+        Linear,
+        30.0
+    );
     let kids = buildList(() -> {
         let i = cell 0;
         while (@i < n) {
@@ -577,16 +585,22 @@ pub def skeletonLines(count: Int): View / {Build, Env} = {
             let isLast = n > 1 && idx == n - 1;
             let ln = if (isLast) {
                 row([
-                    intoView(skeletonLine(0.0) |> skeletonFillW),
+                    intoView(skeletonLine(0.0) |> skeletonFillW |> skeletonAnimated(false)),
                 ]) |> padTRBL(0.0, 72.0, 0.0, 0.0) |> fillW
             } else {
-                intoView(skeletonLine(0.0) |> skeletonFillW)
+                intoView(skeletonLine(0.0) |> skeletonFillW |> skeletonAnimated(false))
             };
             emit(ln);
             i <- idx + 1
         }
     });
-    col(kids) |> fillW |> gap(8.0) |> alignStretch |> testId("ui-skeleton-lines")
+    col(kids)
+        |> fillW |> gap(8.0) |> alignStretch
+        |> pulseOpacityMod(
+            () -> !(isFeedbackReducedMotion()),
+            () -> if (isFeedbackReducedMotion()) 0.82 else 0.52 + 0.44 * clampFloat(0.0, 1.0, getAnim(pulse))
+        )
+        |> testId("ui-skeleton-lines")
 }
 
 // ============================================================================
