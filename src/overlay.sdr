@@ -20,7 +20,7 @@ use carafe.signal.{
     Signal, Live, compatReactor, signal, get, set, peek, setEq, (:=),
     withOwner, onCleanup, untracked
 }
-use carafe.anim.{Anim, easeOut, springSnappy, getAnim, reducedMotion}
+use carafe.anim.{Anim, Instant, easeOut, springSnappy, animValue, animToThen, animSnap, getAnim, peekAnim, reducedMotion}
 use carafe.async.{setTimeout, clearTimer}
 use carafe.app.{CoreThemeHooks, registerCoreThemeHooks}
 use carafe.overlay.{
@@ -33,24 +33,23 @@ use carafe.overlay.{
 }
 use carafe.motion.{scaleTransition, fadeLayerMotion}
 use carafe.tree.{
-    TreeNode, NodeIcon, nodeIdOf, nodeGen, nodeEnsureOwner, setNodeIcon, setNodeFocusable,
-    setNodeAriaLabel, setTreeFocusedId, treeFocusedId, treeViewportW, treeViewportH, markNodePaintDirty
+    TreeNode, nodeIdOf, nodeGen, nodeEnsureOwner, setNodeFocusable,
+    setNodeAriaLabel, setTreeFocusedId, treeFocusedId, treeViewportW, treeViewportH
 }
-use carafe.dsl.{Build, empty as dslEmpty, emptyBox as dslEmptyBox, col as dslCol, row as dslRow, stack as dslStack, text as dslText, buildList, emit, runBuildViewAndAttach}
+use carafe.dsl.{Build, empty as dslEmpty, emptyBox as dslEmptyBox, col as dslCol, row as dslRow, stack as dslStack, scrollBox as dslScrollBox, text as dslText, buildList, emit, runBuildViewAndAttach}
 use carafe.view.{
     View, PopoverAnchor, PopoverAlign, PopoverStart, PopoverCenter, PopoverEnd,
     anchorRect, bindAnchor, popoverAnchor, withBuildScope,
     presentOverlayWithPriority, presentPassiveOverlay, withNode,
-    row, col, emptyBox, text,
-    fill, fillW, growW, width, height, minWidth, minHeight, maxWidth, maxHeight,
-    pad, padXY, padTRBL, gap, alignStart, alignMid, alignStretch, justifyStart, justifyMid, justifyEnd,
+    fill, fillW, fillH, growW, growH, width, height, minWidth, minHeight, maxWidth, maxHeight,
+    pad, padXY, padTRBL, gap, alignStart, alignMid, alignEnd, alignStretch, justifyStart, justifyMid, justifyEnd,
     bg, hoverBg, activeBg, border, borderTRBL, focusBorder, radius, shadows, clip,
-    opacity, scale, pointerEvents, pointerPassThrough,
+    opacity, offsetX, offsetY, scale, layer, pointerEvents, pointerPassThrough,
     size, lineHeight, weight, bold, wrap, maxLines, ink, cursor, ariaLabel,
     onClick, onHover, onKey, testId
 }
-use carafe_ui.icon.{IconSpec, iconSize, iconClose, iconCheck, iconChevronRight}
-use carafe_ui.theme.{T, themeSignal, useTheme, setDarkTheme, tok}
+use carafe_ui.icon.{IconSpec, icon, iconSize, iconClose, iconCheck, iconChevronRight}
+use carafe_ui.theme.{T, themeSignal, useTheme, setDarkTheme, themeReducedMotion, tok}
 use carafe_ui.a11y.{
     RovingDir, RovingForward, RovingBackward, RovingHome, RovingEnd,
     RovingWrap, RovingClamp, RovingVertical,
@@ -123,24 +122,23 @@ pub def themeFloatingSurface(v: View): View =
       |> radius(() -> (useTheme()).floating.panelRadius)
       |> shadows(() -> (useTheme()).floating.panelShadows)
 
-/// Default theme-driven floating toast pill helper.
-pub def defaultToastSurface(item: ToastItem, dismiss: () -> Void): Void = {
+/// Default theme-driven floating toast pill view (pure L1 DSL).
+pub def defaultToastView(item: ToastItem, dismiss: () -> Void): View / {Build, Env} = {
     let isDanger = item.toastTone == ToastDanger;
     let isSuccess = item.toastTone == ToastSuccess;
     let hasAction = strLen(item.toastActionLabel) > 0;
-    let _ = row(() -> {
+    dslRow([
         if (isDanger || isSuccess) {
-            let _ = emptyBox()
+            dslEmptyBox()
                 |> width(6.0)
                 |> height(6.0)
                 |> radius(3.0)
                 |> bg(() -> {
                     let th = useTheme();
                     if (isDanger) th.colors.danger else th.colors.success
-                });
-            ()
-        };
-        let _ = text(item.toastMessage)
+                })
+        } else dslEmpty(),
+        dslText(item.toastMessage)
             |> maxLines(1)
             |> size(() -> (useTheme()).metrics.fontSm)
             |> weight(500)
@@ -148,19 +146,18 @@ pub def defaultToastSurface(item: ToastItem, dismiss: () -> Void): Void = {
                 let th = useTheme();
                 if (isDanger) th.colors.danger else th.surfaces.primaryInk
             })
-            |> testId("kit-toast-message");
+            |> testId("kit-toast-message"),
         if (hasAction) {
-            let _ = row(() -> {
-                let _ = text(item.toastActionLabel)
+            dslRow([
+                dslText(item.toastActionLabel)
                     |> maxLines(1)
                     |> size(() -> (useTheme()).metrics.fontSm)
                     |> weight(600)
                     |> ink(() -> {
                         let th = useTheme();
                         if (isDanger) th.colors.danger else th.colors.accent
-                    });
-                ()
-            })
+                    }),
+            ])
                 |> height(() -> (useTheme()).metrics.controlSmH)
                 |> padXY(10.0, 0.0)
                 |> alignMid
@@ -182,14 +179,15 @@ pub def defaultToastSurface(item: ToastItem, dismiss: () -> Void): Void = {
                         None -> (),
                     }
                 })
-                |> testId("kit-toast-action");
-            ()
-        }
-    })
+                |> testId("kit-toast-action")
+        } else dslEmpty(),
+    ])
+        |> minWidth(if (hasAction) 0.0 else 120.0)
         |> minHeight(() -> (useTheme()).metrics.controlMdH + 2.0)
-        |> padTRBL(4.0, if (hasAction) 6.0 else 14.0, 4.0, 14.0)
+        |> padTRBL(4.0, if (hasAction) 6.0 else 16.0, 4.0, 16.0)
         |> gap(10.0)
         |> alignMid
+        |> justifyMid
         |> bg(() -> {
             let th = useTheme();
             if (isDanger) th.surfaces.dangerSoft else th.surfaces.primary
@@ -197,7 +195,24 @@ pub def defaultToastSurface(item: ToastItem, dismiss: () -> Void): Void = {
         |> border(if (isDanger) 1.0 else 0.0, () -> (useTheme()).surfaces.dangerBorder)
         |> radius(() -> (useTheme()).metrics.radiusMd)
         |> shadows(() -> (useTheme()).floating.panelShadows)
-        |> testId("kit-toast");
+        |> testId("kit-toast")
+}
+
+/// Default theme-driven floating toast pill helper (legacy `Void` builder adapter).
+pub def defaultToastSurface(item: ToastItem, dismiss: () -> Void): Void = {
+    let slot = carafe.view.emptyBox();
+    let capturedEnv = reactorEnvFrame(compatReactor());
+    let _ = withNode(slot, (sn: TreeNode) -> {
+        let snOwn = nodeEnsureOwner(sn);
+        let _ = untracked(() ->
+            withEnvFrameInReactor(compatReactor(), capturedEnv, () ->
+                runBuildViewAndAttach(slot.tree, slot.id, snOwn, false, false, () ->
+                    defaultToastView(item, dismiss)
+                )
+            )
+        );
+        ()
+    });
     ()
 }
 
@@ -207,26 +222,39 @@ pub def themedToastHost(
     renderToast: Option ((ToastItem, () -> Void) -> View / {Build, Env})
 ): View / {Build, Env} = {
     installCarafeThemeBridge();
-    toastHost(ctrl, renderToast)
+    let effective = match renderToast {
+        Some(fn) -> Some(fn),
+        None -> Some(defaultToastView),
+    };
+    toastHost(ctrl, effective)
 }
 
 // ============================================================================
-// Internal Icon & Placement Helpers
+// Internal Placement Helpers
 // ============================================================================
 
-def overlayIconDsl(spec: IconSpec): View / Build = {
-    let v = dslEmptyBox() |> width(15.0) |> height(15.0);
-    withNode(v, (n: TreeNode) -> {
-        setNodeIcon(n, NodeIcon {
-            ..carafe.tree.nodeIcon(n),
-            hasIcon: true,
-            path: spec.path,
-            viewBox: spec.viewBox,
-            strokeWidth: spec.strokeWidth,
-            flags: spec.flags,
-        });
-        markNodePaintDirty(v.tree, v.id)
-    })
+/// Compute inner scrollable max height for a menu panel given available viewport height and vertical padding.
+pub verified def menuScrollMaxHeightInt(availH: Int, padY: Int, minH: Int): Int
+    requires availH >= 0 && availH <= 1000000 && padY >= 0 && padY <= 10000 && minH >= 0 && minH <= 10000
+    ensures r -> r >= minH && r <= 1000000
+= {
+    let inner = availH - padY;
+    if (inner < minH) minH
+    else if (inner > 1000000) 1000000
+    else inner
+}
+
+def estimateMenuHeight(items: List MenuItem): Float = {
+    let itemH = (useTheme()).metrics.menuItemH;
+    let total = cell 14.0;
+    for it in items {
+        match it {
+            MenuDivider -> { total <- @total + 9.0 },
+            MenuLabel(_) -> { total <- @total + 25.0 },
+            _ -> { total <- @total + itemH + 2.0 },
+        }
+    };
+    clampFloat(80.0, 1000.0, @total)
 }
 
 def overlayAlignMode(align: PopoverAlign): Int = match align {
@@ -736,7 +764,8 @@ def buildMenuPanel(
     subItemsOpt: Cell (Option (String, List MenuItem)),
     subLabelSig: Signal String,
     subActiveIdx: Signal Int,
-    panelTid: String
+    panelTid: String,
+    maxPanelH: Float
 ): View / {Build, Env} = {
     let curItems = () -> match @subItemsOpt {
         Some((_, kids)) -> kids,
@@ -867,7 +896,7 @@ def buildMenuPanel(
             );
             let r0 = dslRow([
                 match menuIconSpec {
-                    Some(ic) -> overlayIconDsl(ic) |> iconSize(14.5) |> ink(fgTok),
+                    Some(ic) -> icon(ic) |> iconSize(14.5) |> ink(fgTok),
                     None -> dslEmpty(),
                 },
                 dslText(menuLabel)
@@ -911,11 +940,11 @@ def buildMenuPanel(
             let r0 = dslRow([
                 dslRow([
                     carafe.dsl.when(menuChecked, () ->
-                        overlayIconDsl(iconCheck()) |> iconSize(13.0) |> ink(T.accent)
+                        icon(iconCheck()) |> iconSize(13.0) |> ink(T.accent)
                     ),
                 ]) |> width(16.0) |> height(16.0) |> alignMid |> justifyMid,
                 match menuIconSpec {
-                    Some(ic) -> overlayIconDsl(ic) |> iconSize(14.5) |> ink(fgTok),
+                    Some(ic) -> icon(ic) |> iconSize(14.5) |> ink(fgTok),
                     None -> dslEmpty(),
                 },
                 dslText(menuLabel)
@@ -957,7 +986,7 @@ def buildMenuPanel(
                     ),
                 ]) |> width(16.0) |> height(16.0) |> alignMid |> justifyMid,
                 match menuIconSpec {
-                    Some(ic) -> overlayIconDsl(ic) |> iconSize(14.5) |> ink(fgTok),
+                    Some(ic) -> icon(ic) |> iconSize(14.5) |> ink(fgTok),
                     None -> dslEmpty(),
                 },
                 dslText(menuLabel)
@@ -999,7 +1028,7 @@ def buildMenuPanel(
             );
             let r0 = dslRow([
                 match menuIconSpec {
-                    Some(ic) -> overlayIconDsl(ic) |> iconSize(14.5) |> ink(fgTok),
+                    Some(ic) -> icon(ic) |> iconSize(14.5) |> ink(fgTok),
                     None -> dslEmpty(),
                 },
                 dslText(menuLabel)
@@ -1008,7 +1037,7 @@ def buildMenuPanel(
                     |> maxLines(1)
                     |> size(T.fontSm)
                     |> ink(fgTok),
-                overlayIconDsl(iconChevronRight()) |> iconSize(13.5) |> ink(T.inkSubtle),
+                icon(iconChevronRight()) |> iconSize(13.5) |> ink(T.inkSubtle),
             ])
                 |> fillW
                 |> height(T.menuItemH)
@@ -1072,7 +1101,12 @@ def buildMenuPanel(
             renderList(items, false)
         }
     ) |> fillW;
-    let p0 = dslCol([content])
+    let scrollMaxH = intToFloat(menuScrollMaxHeightInt(clampInt0(maxPanelH, 1000000), 10, 56));
+    let scrollWrap = dslScrollBox([content])
+        |> fillW
+        |> maxHeight(scrollMaxH)
+        |> testId(panelTid + "-scroll");
+    let p0 = dslCol([scrollWrap])
         |> fillW
         |> pad(5.0)
         |> alignStretch
@@ -1140,11 +1174,13 @@ instance IntoView DropdownMenuSpec {
         let subOpt: Cell (Option (String, List MenuItem)) = cell None;
         let subLabelSig = signal("");
         let subActiveIdx = signal(-1);
+        let estH = estimateMenuHeight(sp.items);
         let basePop = popoverSpec();
         let pSpec = PopoverSpec {
             ..basePop,
             align: sp.align,
             panelWidth: sp.panelW,
+            flipThreshold: estH,
             gapY: sp.gapY,
             panelTestId: "",
             scrimTestId: sp.scrimTid,
@@ -1154,8 +1190,8 @@ instance IntoView DropdownMenuSpec {
             let _ = setEq(subLabelSig, "");
             let _ = setEq(activeIdx, menuFirstInteractive(sp.items));
             (sp.onCloseFn)()
-        }, (close, _availH) ->
-            buildMenuPanel(sp.items, close, sp.closeOnSelect, activeIdx, subOpt, subLabelSig, subActiveIdx, sp.panelTid)
+        }, (close, availH) ->
+            buildMenuPanel(sp.items, close, sp.closeOnSelect, activeIdx, subOpt, subLabelSig, subActiveIdx, sp.panelTid, availH)
         )
     }
 }
@@ -1269,37 +1305,40 @@ instance IntoView ContextMenuSpec {
                         let ayI = clampIntRange(py, -1000000, 1000000);
                         let leftI = popoverClampXInt(axI, 0, effWI, vpW, marginI, marginI, 0);
                         let rightI = popoverRightPadInt(vpW, leftI, effWI, marginI);
-                        let flipAbove = popoverFlipBelowInt(ayI, 0, vpH, marginI, marginI, 0, 180);
+                        let estHI = clampInt0(estimateMenuHeight(sp.items), 1000000);
+                        let flipAbove = popoverFlipBelowInt(ayI, 0, vpH, marginI, marginI, 0, estHI);
                         let maxTopI = if (vpH - marginI >= marginI) vpH - marginI else marginI;
                         let topI = if (flipAbove) marginI else clampIntRange(py, marginI, maxTopI);
                         let botI = if (flipAbove) clampIntRange(intToFloat(vpH) - py, marginI, maxTopI) else marginI;
-                        let _ = col(() -> {
-                            let slot = emptyBox()
-                                |> width(intToFloat(effWI))
-                                |> themeFloatingSurface
-                                |> clip
-                                |> onClick(() -> ())
-                                |> opacity(() -> clampFloat(0.0, 1.0, getAnim(prog)))
-                                |> scale(() -> 0.97 + 0.03 * clampFloat(0.0, 1.0, getAnim(prog)));
-                            let _ = withNode(slot, (sn: TreeNode) -> {
-                                let snOwn = nodeEnsureOwner(sn);
-                                let _ = untracked(() ->
-                                    withEnvFrameInReactor(compatReactor(), capturedEnv, () ->
-                                        runBuildViewAndAttach(slot.tree, slot.id, snOwn, true, false, () ->
-                                            buildMenuPanel(sp.items, close, sp.closeOnSelect, activeIdx, subOpt, subLabelSig, subActiveIdx, sp.panelTid)
-                                        )
-                                    )
-                                );
-                                ()
-                            });
-                            ()
-                        })
+                        let availH = maxFloat(80.0, intToFloat(vpH - topI - botI));
+                        let root = carafe.view.emptyBox()
                             |> fill
                             |> alignStart
                             |> (if (flipAbove) justifyEnd else justifyStart)
                             |> padTRBL(intToFloat(topI), intToFloat(rightI), intToFloat(botI), intToFloat(leftI))
                             |> onClick(close)
                             |> testId(sp.scrimTid);
+                        let _ = withNode(root, (rn: TreeNode) -> {
+                            let rnOwn = nodeEnsureOwner(rn);
+                            let _ = untracked(() ->
+                                withEnvFrameInReactor(compatReactor(), capturedEnv, () ->
+                                    runBuildViewAndAttach(root.tree, root.id, rnOwn, true, false, () ->
+                                        dslCol([
+                                            buildMenuPanel(sp.items, close, sp.closeOnSelect, activeIdx, subOpt, subLabelSig, subActiveIdx, sp.panelTid, availH)
+                                        ])
+                                            |> width(intToFloat(effWI))
+                                            |> maxHeight(availH)
+                                            |> alignStretch
+                                            |> themeFloatingSurface
+                                            |> clip
+                                            |> onClick(() -> ())
+                                            |> opacity(() -> clampFloat(0.0, 1.0, getAnim(prog)))
+                                            |> scale(() -> 0.97 + 0.03 * clampFloat(0.0, 1.0, getAnim(prog)))
+                                    )
+                                )
+                            );
+                            ()
+                        });
                         ()
                     }
                 );
@@ -1426,34 +1465,39 @@ instance IntoView TooltipSpec {
                                 let preferTop = sp.placement == TooltipTop;
                                 let placeBelow = tooltipPlaceBelowInt(preferTop, ayI, ahI, vpH, marginI, gapI, estH);
                                 let topI = tooltipTopInt(placeBelow, ayI, ahI, vpH, marginI, gapI, estH);
-                                let _ = col(() -> {
-                                    let _ = row(() -> {
-                                        let _ = text(sp.contentFn)
-                                            |> maxWidth(intToFloat(effW) - 18.0)
-                                            |> wrap
-                                            |> size(() -> (useTheme()).typography.fontXs)
-                                            |> weight(500)
-                                            |> ink(() -> (useTheme()).surfaces.inkInverse);
-                                        ()
-                                    })
-                                        |> maxWidth(intToFloat(effW))
-                                        |> padXY(9.0, 5.0)
-                                        |> alignMid
-                                        |> bg(() -> (useTheme()).colors.ink)
-                                        |> border(0.75, () -> (useTheme()).floating.panelBorder)
-                                        |> radius(() -> (useTheme()).metrics.radiusSm)
-                                        |> shadows(() -> (useTheme()).floating.panelShadows)
-                                        |> opacity(() -> clampFloat(0.0, 1.0, getAnim(prog)))
-                                        |> pointerEvents(false)
-                                        |> ariaRole("tooltip")
-                                        |> testId(sp.tid);
-                                    ()
-                                })
+                                let tipRoot = carafe.view.emptyBox()
                                     |> fill
                                     |> alignStart
                                     |> justifyStart
                                     |> padTRBL(intToFloat(topI), intToFloat(marginI), intToFloat(marginI), intToFloat(leftI))
                                     |> pointerPassThrough;
+                                let _ = withNode(tipRoot, (trn: TreeNode) -> {
+                                    let trnOwn = nodeEnsureOwner(trn);
+                                    let _ = untracked(() ->
+                                        runBuildViewAndAttach(tipRoot.tree, tipRoot.id, trnOwn, true, false, () ->
+                                            dslRow([
+                                                dslText(sp.contentFn)
+                                                    |> maxWidth(intToFloat(effW) - 18.0)
+                                                    |> wrap
+                                                    |> size(() -> (useTheme()).typography.fontXs)
+                                                    |> weight(500)
+                                                    |> ink(() -> (useTheme()).surfaces.inkInverse),
+                                            ])
+                                                |> maxWidth(intToFloat(effW))
+                                                |> padXY(9.0, 5.0)
+                                                |> alignMid
+                                                |> bg(() -> (useTheme()).colors.ink)
+                                                |> border(0.75, () -> (useTheme()).floating.panelBorder)
+                                                |> radius(() -> (useTheme()).metrics.radiusSm)
+                                                |> shadows(() -> (useTheme()).floating.panelShadows)
+                                                |> opacity(() -> clampFloat(0.0, 1.0, getAnim(prog)))
+                                                |> pointerEvents(false)
+                                                |> ariaRole("tooltip")
+                                                |> testId(sp.tid)
+                                        )
+                                    );
+                                    ()
+                                });
                                 ()
                             },
                             None -> (),
@@ -1464,5 +1508,151 @@ instance IntoView TooltipSpec {
             })
         });
         dslStack([bound, overlayLayer])
+    }
+}
+
+// ============================================================================
+// 6. Animated Drawer / Sheet (`DrawerLeft`, `DrawerRight`, `DrawerBottom`)
+// ============================================================================
+
+/// Edge from which a `drawer` slides in.
+pub data DrawerSide {
+    DrawerLeft,
+    DrawerRight,
+    DrawerBottom,
+} : Eq
+
+/// Pipeable builder spec for animated edge-anchored `drawer`.
+pub data DrawerSpec {
+    openFn: () -> Bool,
+    onCloseFn: () -> Void,
+    side: DrawerSide,
+    bodyFn: () -> View / {Build, Env},
+    sizePx: Float,
+    dismissOnBackdrop: Bool,
+    panelTid: String,
+    scrimTid: String,
+}
+
+/// Construct an animated edge `drawer` bound to `Signal Bool`.
+pub def drawer(
+    open: Signal Bool,
+    side: DrawerSide,
+    body: () -> View / {Build, Env}
+): DrawerSpec =
+    drawerOn(() -> get(open), () -> { let _ = setEq(open, false); () }, side, body)
+
+/// Construct a controlled animated edge `drawer`.
+pub def drawerOn(
+    openFn: () -> Bool,
+    onClose: () -> Void,
+    side: DrawerSide,
+    body: () -> View / {Build, Env}
+): DrawerSpec = DrawerSpec {
+    openFn: openFn,
+    onCloseFn: onClose,
+    side: side,
+    bodyFn: body,
+    sizePx: match side { DrawerBottom -> 360.0, _ -> 292.0 },
+    dismissOnBackdrop: true,
+    panelTid: "ui-drawer-panel",
+    scrimTid: "ui-drawer-scrim",
+}
+
+pub def drawerWidth(w: Float): DrawerSpec -> DrawerSpec = sp ->
+    DrawerSpec { ..sp, sizePx: maxFloat(160.0, w) }
+pub def drawerHeight(h: Float): DrawerSpec -> DrawerSpec = sp ->
+    DrawerSpec { ..sp, sizePx: maxFloat(120.0, h) }
+pub def drawerDismissOnBackdrop(flag: Bool): DrawerSpec -> DrawerSpec = sp ->
+    DrawerSpec { ..sp, dismissOnBackdrop: flag }
+pub def drawerTestId(tid: String): DrawerSpec -> DrawerSpec = sp ->
+    DrawerSpec { ..sp, panelTid: tid }
+pub def drawerScrimTestId(tid: String): DrawerSpec -> DrawerSpec = sp ->
+    DrawerSpec { ..sp, scrimTid: tid }
+
+instance IntoView DrawerSpec {
+    def intoView(sp: DrawerSpec): View / {Build, Env} = {
+        installCarafeThemeBridge();
+        let capturedEnv = reactorEnvFrame(compatReactor());
+        let anchorSlot = dslEmptyBox() |> width(0.0) |> height(0.0);
+        withNode(anchorSlot, (an: TreeNode) -> {
+            let own = nodeEnsureOwner(an);
+            withBuildScope(anchorSlot.tree, anchorSlot.id, own, () -> {
+                let red = reducedMotion() || themeReducedMotion();
+                let enterM = if (red) Instant else easeOut(220.0);
+                let exitM = if (red) Instant else easeOut(180.0);
+                let _ = presentOverlayWithPriority(
+                    sp.openFn,
+                    15,
+                    sp.onCloseFn,
+                    enterM,
+                    exitM,
+                    (prog: Anim Float) -> {
+                        let root = carafe.view.emptyBox()
+                            |> fill
+                            |> pointerEvents(() -> sp.openFn());
+                        let _ = withNode(root, (rn: TreeNode) -> {
+                            let rnOwn = nodeEnsureOwner(rn);
+                            let _ = untracked(() ->
+                                withEnvFrameInReactor(compatReactor(), capturedEnv, () ->
+                                    runBuildViewAndAttach(root.tree, root.id, rnOwn, true, false, () -> {
+                                        let scrim0 = dslEmptyBox()
+                                            |> fill
+                                            |> bg(() -> (useTheme()).floating.scrim)
+                                            |> opacity(() -> clampFloat(0.0, 1.0, getAnim(prog)))
+                                            |> pointerEvents(() -> sp.openFn())
+                                            |> ariaLabel("Close drawer");
+                                        let scrim1 = if (sp.dismissOnBackdrop) scrim0 |> onClick(sp.onCloseFn) else scrim0;
+                                        let scrim = if (strLen(sp.scrimTid) > 0) scrim1 |> testId(sp.scrimTid) else scrim1;
+
+                                        let panelInner = (sp.bodyFn)();
+                                        let panelBase0 = dslCol([panelInner])
+                                            |> alignStretch
+                                            |> bg(() -> (useTheme()).colors.canvas)
+                                            |> shadows(() -> (useTheme()).floating.panelShadows)
+                                            |> clip
+                                            |> pointerEvents(() -> sp.openFn())
+                                            |> onClick(() -> ())
+                                            |> ariaRole("dialog");
+                                        let panelBase = if (strLen(sp.panelTid) > 0) panelBase0 |> testId(sp.panelTid) else panelBase0;
+
+                                        let positioned = match sp.side {
+                                            DrawerLeft -> {
+                                                let p = panelBase
+                                                    |> width(sp.sizePx)
+                                                    |> fillH
+                                                    |> borderTRBL(0.0, 1.0, 0.0, 0.0, () -> (useTheme()).floating.panelBorder)
+                                                    |> offsetX(() -> (clampFloat(0.0, 1.0, getAnim(prog)) - 1.0) * sp.sizePx);
+                                                dslRow([p]) |> fill |> alignStretch |> justifyStart |> pointerPassThrough
+                                            },
+                                            DrawerRight -> {
+                                                let p = panelBase
+                                                    |> width(sp.sizePx)
+                                                    |> fillH
+                                                    |> borderTRBL(0.0, 0.0, 0.0, 1.0, () -> (useTheme()).floating.panelBorder)
+                                                    |> offsetX(() -> (1.0 - clampFloat(0.0, 1.0, getAnim(prog))) * sp.sizePx);
+                                                dslRow([p]) |> fill |> alignStretch |> justifyEnd |> pointerPassThrough
+                                            },
+                                            DrawerBottom -> {
+                                                let p = panelBase
+                                                    |> fillW
+                                                    |> height(sp.sizePx)
+                                                    |> borderTRBL(1.0, 0.0, 0.0, 0.0, () -> (useTheme()).floating.panelBorder)
+                                                    |> offsetY(() -> (1.0 - clampFloat(0.0, 1.0, getAnim(prog))) * sp.sizePx);
+                                                dslCol([p]) |> fill |> alignStretch |> justifyEnd |> pointerPassThrough
+                                            },
+                                        };
+                                        dslStack([scrim, positioned]) |> fill
+                                    })
+                                )
+                            );
+                            ()
+                        });
+                        ()
+                    }
+                );
+                ()
+            })
+        })
     }
 }

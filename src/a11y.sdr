@@ -441,8 +441,8 @@ def updateAriaState(n: TreeNode, patch: AriaState -> AriaState): Void = {
     let reg = ariaRegistry();
     let key = (nodeIdOf(n), nodeGen(n));
     let cur = match mapGet(reg.entries, key) {
-        Some(existing) -> existing,
-        None -> {
+        Some(existing) if (nodeAriaLabel(n) == ariaFormatLabel(existing.ariaBaseLabel, existing)) -> existing,
+        _ -> {
             let init = AriaState { ..emptyAriaState(), ariaBaseLabel: nodeAriaLabel(n) };
             onCleanup(() -> {
                 let _ = mapRemove(reg.entries, key);

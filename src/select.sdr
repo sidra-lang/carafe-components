@@ -17,7 +17,7 @@ use carafe.color.transparent
 use carafe.reactive.Env
 use carafe.signal.{Signal, signal, get, set, peek, setEq, (:=)}
 use carafe.overlay.{PopoverSpec, popoverSpec, popover}
-use carafe.tree.{TreeNode, NodeIcon, setNodeIcon, setNodeFocusable, setTreeFocusedId, markNodePaintDirty}
+use carafe.tree.{TreeNode, setNodeFocusable, setTreeFocusedId}
 use carafe.view.{
     View, PopoverAnchor, PopoverAlign, PopoverStart, PopoverEnd,
     popoverAnchor, bindAnchor, withNode,
@@ -29,7 +29,7 @@ use carafe.view.{
 }
 use carafe.dsl.{Build, empty, emptyBox, col, row, stack, text, when, switchView, buildList, emit}
 use carafe_ui.theme.{T, tok}
-use carafe_ui.icon.{IconSpec, iconSize, iconChevronDown, iconCheck, iconClose, iconSearch}
+use carafe_ui.icon.{IconSpec, icon, iconSize, iconChevronDown, iconCheck, iconClose, iconSearch}
 use carafe_ui.a11y.{
     RovingForward, RovingVertical, RovingWrap, RovingClamp,
     rovingFindEnabled, rovingHandleKey, rovingController, rovingSetEnabledFn, rovingSetCount,
@@ -179,21 +179,6 @@ def selectFirstEnabled(options: List (SelectOption a)): Int =
         None -> -1,
     }
 
-def selectIconDsl(spec: IconSpec, sz: Float): View / Build = {
-    let v = emptyBox() |> width(sz) |> height(sz);
-    withNode(v, (n: TreeNode) -> {
-        setNodeIcon(n, NodeIcon {
-            ..carafe.tree.nodeIcon(n),
-            hasIcon: true,
-            path: spec.path,
-            viewBox: spec.viewBox,
-            strokeWidth: spec.strokeWidth,
-            flags: spec.flags,
-        });
-        markNodePaintDirty(v.tree, v.id)
-    })
-}
-
 def renderOptionRow(
     opt: SelectOption a,
     idx: Int,
@@ -229,7 +214,7 @@ def renderOptionRow(
             else empty(),
         ]) |> growW(1.0) |> minWidth(0.0) |> gap(1.0) |> alignStretch,
         when(isSelected, () ->
-            selectIconDsl(iconCheck(), 13.5) |> ink(T.accent)
+            icon(iconCheck()) |> iconSize(13.5) |> ink(T.accent)
         ),
     ])
         |> fillW
@@ -379,7 +364,7 @@ instance (Eq a) => IntoView (SelectSpec a) {
                 |> size(T.fontMd)
                 |> ink(tok(th -> if (hasSelectionFn()) th.colors.ink else th.colors.inkSubtle)),
             if (sp.clearableFlag) when(() -> !((sp.disabledFn)()) && hasSelectionFn(), () ->
-                row([selectIconDsl(iconClose(), 12.5) |> ink(T.inkSubtle)])
+                row([icon(iconClose()) |> iconSize(12.5) |> ink(T.inkSubtle)])
                     |> width(20.0)
                     |> height(20.0)
                     |> alignMid
@@ -391,7 +376,7 @@ instance (Eq a) => IntoView (SelectSpec a) {
                     |> onClick(() -> (sp.onSelectFn)(None))
                     |> testId(sp.triggerTid + "-clear")
             ) else empty(),
-            selectIconDsl(iconChevronDown(), 14.5) |> ink(T.inkSubtle),
+            icon(iconChevronDown()) |> iconSize(14.5) |> ink(T.inkSubtle),
         ])
             |> fillW
             |> height(T.fieldH)
@@ -602,7 +587,7 @@ instance (Eq a) => IntoView (ComboboxSpec a) {
                 |> maxLines(1)
                 |> size(T.fontMd)
                 |> ink(tok(th -> if (hasSel()) th.colors.ink else th.colors.inkSubtle)),
-            selectIconDsl(iconChevronDown(), 14.5) |> ink(T.inkSubtle),
+            icon(iconChevronDown()) |> iconSize(14.5) |> ink(T.inkSubtle),
         ])
             |> fillW
             |> height(T.fieldH)
@@ -647,7 +632,7 @@ instance (Eq a) => IntoView (ComboboxSpec a) {
                     |> fieldInputTestId(sp.searchTid)
             );
             let searchRow = row([
-                selectIconDsl(iconSearch(), 14.0) |> ink(T.inkSubtle),
+                icon(iconSearch()) |> iconSize(14.0) |> ink(T.inkSubtle),
                 searchBox |> growW(1.0) |> minWidth(0.0),
             ]) |> fillW |> gap(6.0) |> alignMid |> padTRBL(4.0, 4.0, 6.0, 4.0);
             let listView = switchView(querySig, q -> {
@@ -830,7 +815,7 @@ instance (Eq a) => IntoView (MultiComboboxSpec a) {
                         emit(
                             row([
                                 text(lbl) |> maxLines(1) |> size(T.fontXs) |> weight(500) |> ink(T.ink),
-                                row([selectIconDsl(iconClose(), 10.5) |> ink(T.inkSubtle)])
+                                row([icon(iconClose()) |> iconSize(10.5) |> ink(T.inkSubtle)])
                                     |> width(16.0)
                                     |> height(16.0)
                                     |> alignMid
@@ -859,7 +844,7 @@ instance (Eq a) => IntoView (MultiComboboxSpec a) {
         }) |> growW(1.0) |> minWidth(0.0) |> clip;
         let trigger = row([
             chipsArea,
-            selectIconDsl(iconChevronDown(), 14.5) |> ink(T.inkSubtle),
+            icon(iconChevronDown()) |> iconSize(14.5) |> ink(T.inkSubtle),
         ])
             |> fillW
             |> minHeight(T.fieldH)
@@ -899,7 +884,7 @@ instance (Eq a) => IntoView (MultiComboboxSpec a) {
         let overlay = popover(openSig, anchor, pSpec, closeMenu, (_close, availH) -> {
             let maxListH = maxFloat(80.0, minFloat(240.0, availH - 58.0));
             let searchRow = row([
-                selectIconDsl(iconSearch(), 14.0) |> ink(T.inkSubtle),
+                icon(iconSearch()) |> iconSize(14.0) |> ink(T.inkSubtle),
                 intoView(textField(querySig, sp.searchPlaceholder) |> fieldInputTestId(sp.searchTid))
                     |> growW(1.0)
                     |> minWidth(0.0),

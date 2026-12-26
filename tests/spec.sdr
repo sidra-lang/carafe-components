@@ -28,7 +28,7 @@ use carafe.tree.{
     nodeHasRichText, nodeHasText, nodeIdOf, nodeLayoutRect, nodePad, nodeRadius,
     nodeTag, nodeTextColor, nodeEnsureOwner, treeClearChildren, treeFocusedId, treeGet, treeNodes
 }
-use carafe.dsl.{Build, runBuildViewAndAttach}
+use carafe.dsl.{Build, empty as dslEmpty, emptyBox as dslEmptyBox, col as dslCol, row as dslRow, stack as dslStack, scrollBox as dslScrollBox, text as dslText, runBuildViewAndAttach}
 use carafe.view.{
     View, scrollController, scrollToY, scrollOffsetY, focusController, bindFocus, focusInput, focusInputEnd,
     inputIsComposing, inputSelection,
@@ -37,6 +37,7 @@ use carafe.view.{
     bg, radius, size, ink, layer, selectable, presentOverlay, testId
 }
 use carafe.app.{runtimeDispose, runtimeBlur}
+use carafe.list.fixedVirtualListSpec
 use carafe.tester.{
     testerNew, testerNewDsl, testerStep, testerFrame, testerFindTag, testerBounds, testerAriaLabel,
     testerClickTag, testerMoveTo, testerKey, testerType, testerImePreedit, testerImeCommit, testerImeSetSelection,
@@ -125,8 +126,8 @@ use carafe_ui.chart.{
     sparkline, barChart, hbarChart, lineChart, areaChart, donutChart, scatterChart
 }
 use carafe_ui.overlay.{
-    installCarafeThemeBridge, themeFloatingSurface, defaultToastSurface, themedToastHost,
-    tooltipPlaceBelowInt, tooltipTopInt,
+    installCarafeThemeBridge, themeFloatingSurface, defaultToastView, defaultToastSurface, themedToastHost,
+    tooltipPlaceBelowInt, tooltipTopInt, menuScrollMaxHeightInt,
     dialog, alertDialog, dialogDescription, dialogBody,
     dialogPrimary, dialogDanger, dialogSecondary, dialogCancelLabel,
     dialogPanelTestId, dialogBackdropTestId, dialogPrimaryTestId, dialogSecondaryTestId,
@@ -138,8 +139,30 @@ use carafe_ui.overlay.{
     dropdownMenu, menuWidth, menuPanelTestId, menuScrimTestId,
     contextMenuController, openContextMenu, closeContextMenu, contextMenuOpenSignal, contextMenuTarget,
     contextMenu, contextMenuWidth, contextMenuPanelTestId, contextMenuScrimTestId,
-    TooltipTop, TooltipBottom, tooltip, tooltipDelayMs, tooltipPlacement, tooltipTestId
+    TooltipTop, TooltipBottom, tooltip, tooltipDelayMs, tooltipPlacement, tooltipTestId,
+    DrawerLeft, DrawerRight, DrawerBottom, drawer, drawerWidth, drawerHeight, drawerTestId, drawerScrimTestId
 }
+use carafe_ui.syntax.{
+    syntaxPaletteForTheme, syntaxClampSlice, syntaxLineCount, normalizeSyntaxLang, highlightCode,
+    copyChip, codeBlock, codeBlockTitle, codeBlockLineNumbers, codeBlockTestId
+}
+use carafe_ui.diff.{
+    DiffContext, DiffAdd, DiffDel, DiffHunk, DiffHeader,
+    diffAdvanceLineNos, diffClampFoldLines, diffLineStats, parseUnifiedDiff, parseUnifiedDiffLines,
+    diffView, diffFoldAfter, diffTestId
+}
+use carafe_ui.composer.{
+    composer, composerPlaceholder, composerHeader, composerFooterLeft, composerMinH, composerMaxH, composerTestId
+}
+use carafe_ui.message_list.{
+    scrollAtBottomInt, bottomAnchorOnScroll, bottomAnchorOnAppend, bottomAnchorJumpToBottom,
+    messageListController, msgIsPinned, msgUnreadCount, msgNotifyAppended, msgJumpToBottom,
+    messageListWithController
+}
+use carafe_ui.structure.{collapsible, collapsibleOn, collapsibleSpec, collapsibleBordered, collapsibleTestId}
+use carafe_ui.ui.{toggleOn}
+use carafe_ui.form.{passwordClampCursorChars, passwordSyncMaskedWithCursor}
+use carafe_ui.command_palette.{paletteScopeBar, paletteLoading, paletteError, paletteEmptyView, paletteAutoFocus}
 use carafe_ui.a11y.{
     RovingForward, RovingBackward, RovingHome, RovingEnd,
     RovingWrap, RovingClamp, RovingVertical, RovingHorizontal, RovingBoth,
@@ -323,30 +346,30 @@ def testVectorIcons(): Void = {
     let accentTint = signal(hex(0x1D4ED8));
     let icSize = signal(16.0);
     let scCtrl = scrollController();
-    let t = testerNew(640.0, 420.0, () -> {
-        let _ = scrollBox(() -> {
-            let _ = row(() -> {
-                let _ = icon(() -> if (get(expanded)) iconChevronDown() else iconChevronRight())
-                    |> iconSize(icSize)
-                    |> strokeWidth(1.75)
-                    |> ink(accentTint)
-                    |> testId("dyn-icon");
-                let _ = icon(iconSearch()) |> testId("theme-icon");
-                let _ = icon(customFilled) |> iconSize(18.0) |> testId("filled-icon");
-                ()
-            }) |> fillW |> height(44.0) |> padXY(12.0, 6.0) |> gap(8.0) |> alignMid;
+    let t = testerNewDsl(640.0, 420.0, () -> {
+        let rows = carafe.dsl.buildList(() -> {
             let k = cell 0;
             while (@k < 18) {
                 let idx = @k;
-                let _ = row(() -> {
-                    let _ = icon(iconClock()) |> iconSize(14.0);
-                    let _ = text("Row " + intToStr(idx)) |> size(13.0);
-                    ()
-                }) |> fillW |> height(36.0) |> padXY(12.0, 4.0) |> gap(8.0) |> alignMid;
+                carafe.dsl.emit(
+                    dslRow([
+                        icon(iconClock()) |> iconSize(14.0),
+                        dslText("Row " + intToStr(idx)) |> size(13.0),
+                    ]) |> fillW |> height(36.0) |> padXY(12.0, 4.0) |> gap(8.0) |> alignMid
+                );
                 k <- idx + 1
             }
-        }) |> bindScroll(scCtrl) |> fill;
-        ()
+        });
+        let headRow = dslRow([
+            icon(() -> if (get(expanded)) iconChevronDown() else iconChevronRight())
+                |> iconSize(icSize)
+                |> strokeWidth(1.75)
+                |> ink(accentTint)
+                |> testId("dyn-icon"),
+            icon(iconSearch()) |> testId("theme-icon"),
+            icon(customFilled) |> iconSize(18.0) |> testId("filled-icon"),
+        ]) |> fillW |> height(44.0) |> padXY(12.0, 6.0) |> gap(8.0) |> alignMid;
+        dslScrollBox(Cons(headRow, rows)) |> bindScroll(scCtrl) |> fill
     });
     let _ = testerStep(t);
     let fb0 = testerFrame(t);
@@ -401,20 +424,16 @@ def testVectorIcons(): Void = {
     // Overlay compositor-layer isolation
     let showOv = signal(false);
     let ovIconSz = signal(14.0);
-    let tOv = testerNew(390.0, 640.0, () -> {
-        let _ = col(() -> {
-            let _ = text("Base page content") |> size(14.0);
-            ()
-        }) |> fill;
-        let _ = presentOverlay(showOv, () -> showOv := false, linear(0.0), linear(0.0), _p -> {
-            let _ = row(() -> {
-                let _ = icon(iconChevronLeft()) |> iconSize(ovIconSz) |> testId("ov-icon");
-                let _ = text("Overlay header") |> size(14.0);
-                ()
-            }) |> fillW |> height(44.0) |> padXY(12.0, 8.0) |> gap(8.0) |> alignMid;
-            ()
-        });
-        ()
+    let tOv = testerNewDsl(390.0, 640.0, () -> {
+        let base = dslCol([dslText("Base page content") |> size(14.0)]) |> fill;
+        let ov = carafe_ui.ui.intoView(
+            drawer(showOv, DrawerLeft, () -> dslRow([
+                icon(iconChevronLeft()) |> iconSize(ovIconSz) |> testId("ov-icon"),
+                dslText("Overlay header") |> size(14.0),
+            ]) |> fillW |> height(44.0) |> padXY(12.0, 8.0) |> gap(8.0) |> alignMid)
+                |> drawerWidth(260.0)
+        );
+        dslStack([base, ov]) |> fill
     });
     let _ = testerStep(tOv);
     let baseBeforeOv = testerBaseRepaintCount(tOv);
@@ -542,10 +561,9 @@ def testMarkdownParserAndRenderer(): Void = {
             [spanItalic(expr)]
         });
     let mathMd = "Price $28k stays literal.\n\n- Check ($$N=1600$$)\n\n| Algo | Cost |\n|---|---|\n| Sort | $$O(N^2)$$ |\n\n$$\nE = mc^2\n$$";
-    let mt = testerNew(640.0, 480.0, () -> {
-        let _ = markdownViewWith(mathMd, () -> defaultMdStyle(theme()), opts, hooks) |> fillW;
-        ()
-    });
+    let mt = testerNewDsl(640.0, 480.0, () ->
+        markdownViewWith(mathMd, () -> defaultMdStyle(theme()), opts, hooks) |> fillW
+    );
     let _ = testerStep(mt);
     assert(@blockMathCalls == ["E = mc^2"]);
     assert(listAny(@inlineMathCalls, (s: String) -> s == "N=1600"));
@@ -559,10 +577,9 @@ def testMarkdownParserAndRenderer(): Void = {
 
     // Custom inline code color + soft link underline
     let codeFgVal = hex(0x7C3FA0);
-    let mdCodeFgT = testerNew(360.0, 120.0, () -> {
+    let mdCodeFgT = testerNewDsl(360.0, 120.0, () -> {
         let fgHooks = defaultMdHooks() |> withInlineCodeFg(() -> codeFgVal);
-        let _ = markdownViewWith("Check `carafe.js` and [link](https://example.com)", () -> defaultMdStyle(theme()), defaultOptions(), fgHooks) |> testId("md-codefg");
-        ()
+        markdownViewWith("Check `carafe.js` and [link](https://example.com)", () -> defaultMdStyle(theme()), defaultOptions(), fgHooks) |> testId("md-codefg")
     });
     let _ = testerStep(mdCodeFgT);
     let fbCode = painterFinish(mdCodeFgT.rt.painter);
@@ -604,16 +621,13 @@ def testMarkdownParserAndRenderer(): Void = {
     // Mobile hanging indent, flat quote, copy button & dark theme repaint
     setDarkTheme(false);
     let mobileMd = "## 主要精修项\n\n- 零阴影、零渐变：`ui/src/*.sdr`\n  - 二级嵌套项\n- [ ] 待办任务\n- [x] 已完成任务\n\n> [!NOTE]\n> 极简无框提示。\n\n> 极简现代排版引用。\n\n```sh\necho ok\n```";
-    let t = testerNew(390.0, 844.0, () -> {
-        let _ = scrollBox(() -> {
-            let _ = col(() -> {
-                let _ = markdownView(mobileMd);
-                ()
-            }) |> fillW |> pad(16.0) |> alignStretch;
-            ()
-        }) |> fill;
-        ()
-    });
+    let t = testerNewDsl(390.0, 844.0, () ->
+        dslScrollBox([
+            dslCol([
+                markdownView(mobileMd),
+            ]) |> fillW |> pad(16.0) |> alignStretch,
+        ]) |> fill
+    );
     let _ = testerStep(t);
     assert(vecLen(testerScrollFaults(t)) == 0);
     assert(match testerFindTag(t, "md-task-unchecked") { Some(_) -> true, None -> false });
@@ -638,20 +652,12 @@ def testMarkdownParserAndRenderer(): Void = {
     let darkTh = defaultThemeDark();
     let mdThA = signal(lightTh);
     let mdThB = signal(darkTh);
-    let mdT = testerNew(480.0, 320.0, () -> {
-        let _ = col(() -> {
-            let _ = provideTheme(mdThA, () -> {
-                let _ = col(() -> { let _ = markdownView("Hello **world**"); () }) |> testId("md-a");
-                ()
-            });
-            let _ = provideTheme(mdThB, () -> {
-                let _ = col(() -> { let _ = markdownView("Hello **dark**"); () }) |> testId("md-b");
-                ()
-            });
-            ()
-        }) |> fillW |> gap(8.0);
-        ()
-    });
+    let mdT = testerNewDsl(480.0, 320.0, () ->
+        dslCol([
+            carafe_ui.theme.provideThemeEnv(mdThA, () -> dslCol([markdownView("Hello **world**")]) |> testId("md-a")),
+            carafe_ui.theme.provideThemeEnv(mdThB, () -> dslCol([markdownView("Hello **dark**")]) |> testId("md-b")),
+        ]) |> fillW |> gap(8.0)
+    );
     let _ = testerStep(mdT);
     let firstTextInk = (rootTag: String) -> match testerFindTag(mdT, rootTag) {
         Some(rn) -> {
@@ -696,10 +702,11 @@ def testMarkdownParserAndRenderer(): Void = {
 
     // Owner cleanup check
     let mdThOwn = signal(lightTh);
-    let mdOwnT = testerNew(420.0, 260.0, () -> provideTheme(mdThOwn, () -> {
-        let _ = col(() -> { let _ = markdownView("Hello **world**"); () }) |> testId("md-own-parent");
-        ()
-    }));
+    let mdOwnT = testerNewDsl(420.0, 260.0, () ->
+        carafe_ui.theme.provideThemeEnv(mdThOwn, () ->
+            dslCol([markdownView("Hello **world**")]) |> testId("md-own-parent")
+        )
+    );
     let mdParent = match testerFindTag(mdOwnT, "md-own-parent") {
         Some(n) -> n,
         None -> panic("missing md-own-parent"),
@@ -724,11 +731,11 @@ def testMarkdownParserAndRenderer(): Void = {
 
 def testNativeGpuCharts(): Void = {
     assert(chartToneColor(ToneBlue, 0, false) != chartToneColor(ToneBlue, 0, true));
-    let t = testerNew(820.0, 960.0, () -> {
-        let _ = scrollBox(() -> {
-            let _ = col(() -> {
-                let _ = sparkline([10.0, 6.0, 4.0, 1.5, 0.3], ToneGreen, 84.0, 26.0) |> testId("ch-spark");
-                let _ = barChart(
+    let t = testerNewDsl(820.0, 960.0, () ->
+        dslScrollBox([
+            dslCol([
+                sparkline([10.0, 6.0, 4.0, 1.5, 0.3], ToneGreen, 84.0, 26.0) |> testId("ch-spark"),
+                barChart(
                     ["Parse", "Frame", "Theme"],
                     [
                         ChartSeries { csName: "Carafe", csValues: [0.2, 0.3, 0.1], csTone: ToneGreen },
@@ -737,28 +744,28 @@ def testNativeGpuCharts(): Void = {
                     false,
                     "ms",
                     150.0
-                ) |> testId("ch-bar");
-                let _ = hbarChart(
+                ) |> testId("ch-bar"),
+                hbarChart(
                     [
                         ChartItem { ciLabel: "Metal", ciValue: 96.0, ciNote: "96%", ciTone: ToneBlue },
                         ChartItem { ciLabel: "WebGL2", ciValue: 92.0, ciNote: "92%", ciTone: ToneGreen },
                     ],
                     Some(100.0),
                     "%"
-                ) |> testId("ch-hbar");
-                let _ = lineChart(
+                ) |> testId("ch-hbar"),
+                lineChart(
                     ["Mon", "Tue", "Wed", "Thu"],
                     [ChartSeries { csName: "RPS", csValues: [120.0, 180.0, 160.0, 240.0], csTone: ToneBlue }],
                     "",
                     130.0
-                ) |> testId("ch-line");
-                let _ = areaChart(
+                ) |> testId("ch-line"),
+                areaChart(
                     ["Q1", "Q2", "Q3"],
                     [ChartSeries { csName: "Mem", csValues: [24.0, 32.0, 28.0], csTone: TonePurple }],
                     "MB",
                     120.0
-                ) |> testId("ch-area");
-                let _ = donutChart(
+                ) |> testId("ch-area"),
+                donutChart(
                     [
                         ChartItem { ciLabel: "Native", ciValue: 75.0, ciNote: "", ciTone: ToneGreen },
                         ChartItem { ciLabel: "Other", ciValue: 25.0, ciNote: "", ciTone: ToneRed },
@@ -766,8 +773,8 @@ def testNativeGpuCharts(): Void = {
                     "100%",
                     true,
                     160.0
-                ) |> testId("ch-donut");
-                let _ = scatterChart(
+                ) |> testId("ch-donut"),
+                scatterChart(
                     [ScatterSeries {
                         ssName: "Runs",
                         ssPoints: [
@@ -779,13 +786,10 @@ def testNativeGpuCharts(): Void = {
                     "s",
                     "ms",
                     130.0
-                ) |> testId("ch-scatter");
-                ()
-            }) |> fillW |> pad(16.0) |> gap(12.0) |> alignStretch;
-            ()
-        }) |> fill;
-        ()
-    });
+                ) |> testId("ch-scatter"),
+            ]) |> fillW |> pad(16.0) |> gap(12.0) |> alignStretch,
+        ]) |> fill
+    );
     assert(testerImageCount(t) == 0);
     let fb0 = testerFrame(t);
     assert(fb0.quadCount > 100);
@@ -1011,15 +1015,12 @@ def testThemeAndModernUiKit(): Void = {
     let _ = testerStep(uiT);
     assert(match testerFindTag(uiT, "ui-async-ready") { Some(_) -> true, None -> false });
 
-    // disclosure crossfadeReveal: 0 Base repaint during motion, 0 active layers at rest
+    // disclosure collapsibleReveal: smooth height interpolation, 0 active layers at rest
     let _ = testerSettleAnims(uiT);
     assert(testerActiveLayerCount(uiT) == 0);
     assert(testerClickTag(uiT, "ui-disc-hdr"));
-    let baseBefore = testerBaseRepaintCount(uiT);
     testerAdvanceMs(uiT, 40);
     assert(testerActiveLayerCount(uiT) > 0);
-    testerAdvanceMs(uiT, 40);
-    assert(testerBaseRepaintCount(uiT) == baseBefore);
     let _ = testerSettleAnims(uiT);
     assert(testerActiveLayerCount(uiT) == 0);
     assert(match testerFindTag(uiT, "ui-disc-body") { Some(_) -> true, None -> false });
@@ -2520,6 +2521,210 @@ def testBatch2Regressions(): Void = {
     printLn("[PASS] carafe_ui.batch2_regressions (Alert & Accordion smooth height collapse, OTP real textInput focus)")
 }
 
+// ============================================================================
+// Wave 1 Loom-Ready & L1 DSL Zero-Panic Smoke Suite
+// ============================================================================
+
+def testWave1LoomReady(): Void = {
+    // 1. Pure syntax & highlight kernels
+    assert(normalizeSyntaxLang("RS") == "rust");
+    assert(normalizeSyntaxLang("tsx") == "js");
+    assert(normalizeSyntaxLang("zsh") == "shell");
+    assert(syntaxLineCount("") == 1);
+    assert(syntaxLineCount("a\nb\nc") == 3);
+    let (ca, cb) = syntaxClampSlice(-5, 99, 10);
+    assert(ca == 0 && cb == 10);
+    let pal = syntaxPaletteForTheme(defaultThemeDark());
+    let spans = highlightCode("sidra", "pub def hello(): Int = 42 // comment", pal);
+    assert(listLen(spans) >= 4);
+
+    // 2. Pure unified diff kernels
+    assert(diffAdvanceLineNos(0, 10, 20) == (11, 21));
+    assert(diffAdvanceLineNos(1, 10, 20) == (10, 21));
+    assert(diffAdvanceLineNos(2, 10, 20) == (11, 20));
+    assert(diffAdvanceLineNos(3, 10, 20) == (10, 20));
+    assert(diffClampFoldLines(100, 40) == 40);
+    assert(diffClampFoldLines(12, 40) == 12);
+    let files = parseUnifiedDiff("diff --git a/foo.sdr b/foo.sdr\n--- a/foo.sdr\n+++ b/foo.sdr\n@@ -10,3 +10,4 @@\n ctx\n-old\n+new1\n+new2\n");
+    assert(listLen(files) == 1);
+    match files {
+        Cons(f, Nil) -> {
+            assert(f.path == "foo.sdr");
+            assert(f.added == 2 && f.removed == 1);
+            let (sa, sd) = diffLineStats(f.lines);
+            assert(sa == 2 && sd == 1)
+        },
+        _ -> assert(false),
+    };
+
+    // 3. Pure cursor-preserving masked password sync
+    assert(passwordClampCursorChars(-2, 5) == 0);
+    assert(passwordClampCursorChars(9, 5) == 5);
+    // Insert "X" in middle of "abcd" (after 2 bullets, before 2 bullets) -> "abXcd", cursor at 3
+    let (pw1, cur1) = passwordSyncMaskedWithCursor("abcd", 4, "••X••", 7);
+    assert(pw1 == "abXcd" && cur1 == 3);
+    // Delete 1 char in middle of "abXcd" (cursor at byte 6 = char 2) -> "abcd", cursor at 2
+    let (pw2, cur2) = passwordSyncMaskedWithCursor("abXcd", 5, "••••", 6);
+    assert(pw2 == "abcd" && cur2 == 2);
+    // Multibyte UTF-8 preservation
+    let (pw3, cur3) = passwordSyncMaskedWithCursor("密a码", 3, "•b••", 4);
+    assert(pw3 == "密ba码" && cur3 == 2);
+
+    // 4. Pure messageList bottom-anchor state machine
+    assert(scrollAtBottomInt(0, 100, 300, 48));
+    assert(scrollAtBottomInt(700, 1000, 260, 48));
+    assert(!scrollAtBottomInt(500, 1000, 260, 48));
+    assert(bottomAnchorOnScroll(false, 5, true) == (true, 0));
+    assert(bottomAnchorOnScroll(true, 0, false) == (false, 0));
+    assert(bottomAnchorOnAppend(true, 0, 3) == (true, 0));
+    assert(bottomAnchorOnAppend(false, 2, 3) == (false, 5));
+    assert(bottomAnchorJumpToBottom() == (true, 0));
+
+    // 5. runtimeCreateDsl zero-panic smoke covering icon, all 7 charts, markdown, overlay, and all Wave 1 widgets
+    let menuOpen = signal(false);
+    let drawerOpen = signal(false);
+    let dlgOpen = signal(false);
+    let palOpen = signal(false);
+    let collOpen = signal(false);
+    let tglVal = signal(true);
+    let draftSig = signal("");
+    let pwdSig = signal("hunter2");
+    let progSig = signal(25.0);
+    let ctxCtrl = contextMenuController();
+    let msgCtrl = messageListController();
+    let msgItems = signal([(1, "First"), (2, "Second")]);
+    let menuAnchor = carafe.view.popoverAnchor();
+    let t = testerNewDsl(390.0, 640.0, () -> {
+        let menuItems = [
+            menuGroupLabel("Actions"),
+            menuItem("One", () -> ()),
+            menuItem("Two", () -> ()),
+            menuDivider(),
+            menuItem("Three", () -> ()),
+            menuItem("Four", () -> ()),
+            menuItem("Five", () -> ()),
+            menuItem("Six", () -> ()),
+            menuItem("Seven", () -> ()),
+            menuItem("Eight", () -> ()),
+            menuItem("Nine", () -> ()),
+            menuItem("Ten", () -> ()),
+        ];
+        dslStack([
+            dslScrollBox([
+                dslCol([
+                    icon(carafe_ui.icon.iconCarafe()) |> iconSize(20.0),
+                    sparkline([1.0, 2.0, 3.0], ToneGreen, 80.0, 24.0),
+                    barChart(["A", "B"], [ChartSeries { csName: "S", csValues: [1.0, 2.0], csTone: ToneBlue }], false, "", 120.0),
+                    hbarChart([ChartItem { ciLabel: "X", ciValue: 5.0, ciNote: "", ciTone: TonePurple }], Some(10.0), ""),
+                    lineChart(["A", "B"], [ChartSeries { csName: "L", csValues: [2.0, 4.0], csTone: ToneBlue }], "", 120.0),
+                    areaChart(["A", "B"], [ChartSeries { csName: "Ar", csValues: [2.0, 4.0], csTone: TonePurple }], "", 120.0),
+                    donutChart([ChartItem { ciLabel: "D", ciValue: 10.0, ciNote: "", ciTone: ToneGreen }], "D", true, 140.0),
+                    scatterChart([ScatterSeries { ssName: "Sc", ssPoints: [ScatterPoint { spX: 1.0, spY: 2.0, spLabel: "p" }], ssTone: ToneBlue }], "", "", 120.0),
+                    markdownView("# Heading\n\n```sidra\nlet x = 1\n```"),
+                    carafe_ui.ui.intoView(codeBlock("sidra", "let y = 2") |> codeBlockTitle("demo.sdr") |> codeBlockLineNumbers(true)),
+                    copyChip("copy-me", "Copy", "Copied"),
+                    carafe_ui.ui.intoView(diffView("--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n-a\n+b") |> diffFoldAfter(10)),
+                    collapsible(collOpen, () -> dslText("Trace"), () -> dslText("Details")),
+                    carafe_ui.ui.intoView(composer(draftSig, () -> ()) |> composerHeader(() -> dslText("chip")) |> composerFooterLeft(() -> dslText("+"))),
+                    toggleOn("Controlled", () -> get(tglVal), () -> tglVal := !(peek(tglVal))),
+                    carafe_ui.ui.intoView(carafe_ui.form.passwordField(pwdSig, "pw")),
+                    carafe_ui.ui.intoView(progress(() -> get(progSig)) |> progressShowLabel |> progressTestId("w1-prog")),
+                    carafe_ui.ui.intoView(carafe_ui.ui.button("Open Menu", () -> menuOpen := true)) |> carafe.view.bindAnchor(menuAnchor) |> testId("w1-menu-btn"),
+                    dslCol([
+                        messageListWithController(
+                            msgCtrl,
+                            msgItems,
+                            it -> { let (id, _) = it; id },
+                            fixedVirtualListSpec(32.0),
+                            itemSig -> dslText(() -> { let (_, s) = get(itemSig); s }),
+                            true,
+                            "w1-msg"
+                        ),
+                    ]) |> fillW |> height(120.0),
+                ]) |> fillW |> gap(8.0) |> alignStretch,
+            ]) |> fill,
+            carafe_ui.ui.intoView(dropdownMenu(menuOpen, menuAnchor, menuItems) |> menuWidth(220.0) |> menuPanelTestId("w1-dd-panel")),
+            carafe_ui.ui.intoView(contextMenu(ctxCtrl, menuItems) |> contextMenuPanelTestId("w1-ctx-panel")),
+            carafe_ui.ui.intoView(dialog(dlgOpen, "D") |> dialogPrimary("OK", () -> ())),
+            carafe_ui.ui.intoView(
+                carafe_ui.command_palette.commandPalette(palOpen, [carafe_ui.command_palette.commandItem("c1", "Cmd 1", () -> ())])
+                    |> paletteScopeBar(() -> dslText("All"))
+                    |> paletteLoading(() -> false)
+                    |> paletteError(() -> "")
+                    |> paletteAutoFocus(false)
+            ),
+            carafe_ui.ui.intoView(
+                drawer(drawerOpen, DrawerLeft, () -> dslText("Drawer Body") |> testId("w1-drawer-body"))
+                    |> drawerWidth(260.0)
+                    |> drawerTestId("w1-drawer-panel")
+                    |> drawerScrimTestId("w1-drawer-scrim")
+            ),
+        ]) |> fill
+    });
+    // Drawer smooth open/close lifecycle (stays mounted while exiting)
+    drawerOpen := true;
+    let _ = testerStep(t);
+    testerAdvanceMs(t, 80);
+    let _ = testerStep(t);
+    assert(match testerFindTag(t, "w1-drawer-panel") { Some(_) -> true, None -> false });
+    drawerOpen := false;
+    let _ = testerStep(t);
+    // Still animating out after 16ms
+    testerAdvanceMs(t, 16);
+    let _ = testerStep(t);
+    assert(match testerFindTag(t, "w1-drawer-panel") { Some(_) -> true, None -> false });
+    testerAdvanceMs(t, 260);
+    let _ = testerStep(t);
+
+    // Progress smooth update check (no panic & repaints)
+    progSig := 85.0;
+    testerAdvanceMs(t, 100);
+    let _ = testerStep(t);
+    testerAdvanceMs(t, 220);
+    let _ = testerStep(t);
+
+    // MessageList append keeps pinned state
+    msgItems := [(1, "First"), (2, "Second"), (3, "Third")];
+    msgNotifyAppended(msgCtrl, 1);
+    assert(peek(msgCtrl.pinnedSig));
+    assert(peek(msgCtrl.unreadSig) == 0);
+
+    runtimeDispose(t.rt);
+
+    // 6. DropdownMenu flip-up & scrollMaxHeightInt proof check
+    assert(menuScrollMaxHeightInt(300, 10, 56) == 290);
+    assert(menuScrollMaxHeightInt(40, 10, 56) == 56);
+    let ddOpen = signal(true);
+    let ddAnchor = carafe.view.popoverAnchor();
+    let ddItems = [
+        menuItem("A", () -> ()), menuItem("B", () -> ()), menuItem("C", () -> ()),
+        menuItem("D", () -> ()), menuItem("E", () -> ()), menuItem("F", () -> ()),
+        menuItem("G", () -> ()), menuItem("H", () -> ()), menuItem("I", () -> ()),
+        menuItem("J", () -> ()),
+    ];
+    let ddT = testerNewDsl(390.0, 420.0, () ->
+        dslStack([
+            dslCol([
+                dslEmptyBox() |> height(350.0),
+                carafe_ui.ui.intoView(carafe_ui.ui.button("Bottom Trigger", () -> ddOpen := true))
+                    |> carafe.view.bindAnchor(ddAnchor),
+            ]) |> fill,
+            carafe_ui.ui.intoView(
+                dropdownMenu(ddOpen, ddAnchor, ddItems)
+                    |> menuWidth(220.0)
+                    |> menuPanelTestId("dd-flip-panel")
+            ),
+        ]) |> fill
+    );
+    let _ = testerStep(ddT);
+    let _ = testerSettleAnims(ddT);
+    let ddBounds = testerBounds(ddT, "dd-flip-panel");
+    assert(ddBounds.y >= 0.0 && ddBounds.y + ddBounds.h <= 420.0);
+    assert(match testerFindTag(ddT, "dd-flip-panel-scroll") { Some(_) -> true, None -> false });
+
+    printLn("[PASS] carafe_ui.wave1_loom_ready (runtimeCreateDsl zero-panic, syntax, diff, collapsible, composer, toggleOn, password cursor, commandPalette, messageList, drawer, dropdown flip+scroll, progress)")
+}
+
 def main(): Void = {
     testGenericTabsAndForm();
     testVectorIcons();
@@ -2542,5 +2747,6 @@ def main(): Void = {
     testWave4IconsAndA11yThemes();
     testMobileTouchSizing();
     testBatch2Regressions();
+    testWave1LoomReady();
     printLn("ALL carafe_ui tests passed.")
 }

@@ -16,9 +16,9 @@ use carafe.geom.{Rect, rect, edgesZero, maxFloat, minFloat, clampFloat}
 use carafe.color.{Color, transparent, withAlpha}
 use carafe.reactive.Env
 use carafe.signal.{Signal, Live, signal, get, peek, setEq, bindLive, withOwner, (:=)}
-use carafe.anim.{Instant, Linear, LoopRepeat, LoopPingPong, easeOut, animLoopFps, getAnim, reducedMotion}
+use carafe.anim.{Instant, Linear, LoopRepeat, LoopPingPong, easeOut, animate, animLoopFps, getAnim, reducedMotion}
 use carafe.paint.{Painter, drawQuad, drawLine}
-use carafe.tree.{TreeNode, NodeIcon, nodeEnsureOwner, nodeOpacity, nodeIsLayer, setNodeOpacity, setNodeCustomPaint, setNodeCustomPaintCacheable, markNodePaintDirty, markLayerTransformDirty}
+use carafe.tree.{TreeNode, nodeEnsureOwner, nodeOpacity, nodeIsLayer, setNodeOpacity, setNodeCustomPaint, setNodeCustomPaintCacheable, markNodePaintDirty, markLayerTransformDirty}
 use carafe.view.{
     View, withNode,
     fillW, fillH, growW, width, height, minHeight, padXY, padTRBL, gap,
@@ -31,7 +31,7 @@ use carafe.dsl.{Build, empty, emptyBox, col, row, text, when, buildList, emit}
 use carafe.motion.{transitionSpec, collapsibleReveal}
 use carafe_ui.theme.{T, Theme, useTheme, tok}
 use carafe_ui.icon.{
-    IconSpec, iconSize, iconInfo, iconCheckCircle, iconAlertCircle, iconClose
+    IconSpec, icon, iconSize, iconInfo, iconCheckCircle, iconAlertCircle, iconClose
 }
 use carafe_ui.a11y.{ariaRole, ariaBusy}
 use carafe_ui.ui.{
@@ -133,21 +133,6 @@ def dslCanvas(draw: (Painter, Rect) -> Void): View / Build = {
     withNode(v, (n: TreeNode) -> {
         setNodeCustomPaint(n, Some(draw));
         setNodeCustomPaintCacheable(n, false);
-        markNodePaintDirty(v.tree, v.id)
-    })
-}
-
-def iconDsl(spec: IconSpec): View / Build = {
-    let v = emptyBox() |> width(16.0) |> height(16.0);
-    withNode(v, (n: TreeNode) -> {
-        carafe.tree.setNodeIcon(n, NodeIcon {
-            ..carafe.tree.nodeIcon(n),
-            hasIcon: true,
-            path: spec.path,
-            viewBox: spec.viewBox,
-            strokeWidth: spec.strokeWidth,
-            flags: spec.flags,
-        });
         markNodePaintDirty(v.tree, v.id)
     })
 }
@@ -270,7 +255,6 @@ def progressStrokeOf(sp: ProgressSpec): Float = match sp.customStroke {
 
 instance IntoView ProgressSpec {
     def intoView(sp: ProgressSpec): View / {Build, Env} = {
-        let th0 = useTheme();
         let phase = animLoopFps(
             () -> (sp.indeterminateFn)() && !(isFeedbackReducedMotion()),
             1150.0,
@@ -278,6 +262,13 @@ instance IntoView ProgressSpec {
             Linear,
             60.0
         );
+        let smoothRatio = animate(
+            () -> progressClampRatio((sp.valueFn)(), sp.maxVal),
+            easeOut(220.0)
+        );
+        let curRatio = () ->
+            if (isFeedbackReducedMotion()) progressClampRatio((sp.valueFn)(), sp.maxVal)
+            else clampFloat(0.0, 1.0, getAnim(smoothRatio));
         let pctLabel = () ->
             if ((sp.indeterminateFn)()) "…"
             else intToStr(progressRatioToPercent(progressClampRatio((sp.valueFn)(), sp.maxVal))) + "%";
@@ -285,10 +276,11 @@ instance IntoView ProgressSpec {
         let core = match sp.variant {
             ProgressLinear -> {
                 let th = progressTrackHOf(sp);
-                let track = dslCanvas((p: Painter, inner: Rect) -> {
+                let track0 = dslCanvas((p: Painter, inner: Rect) -> {
                     let curTh = useTheme();
                     let rad = minFloat(inner.h * 0.5, 999.0);
-                    drawQuad(p, inner, curTh.colors.surfaceAlt, transparent(), edgesZero(), rad);
+                    let trackCol = if (curTh.isDark) withAlpha(curTh.colors.ink, 34) else withAlpha(curTh.colors.ink, 24);
+                    drawQuad(p, inner, trackCol, transparent(), edgesZero(), rad);
                     let fg = progressFillColor(curTh, sp.tone);
                     if ((sp.indeterminateFn)()) {
                         let tw = maxFloat(0.0, inner.w);
@@ -310,14 +302,19 @@ instance IntoView ProgressSpec {
                             )
                         }
                     } else {
-                        let r = progressClampRatio((sp.valueFn)(), sp.maxVal);
+                        let r = curRatio();
                         let fw = inner.w * r;
                         if (fw > 0.5) {
                             drawQuad(p, rect(inner.x, inner.y, fw, inner.h), fg, transparent(), edgesZero(), rad)
                         }
                     }
                 }) |> fillW |> height(th) |> clip;
-                let withLbl = if (sp.showLabel || strLen(sp.labelText) > 0) {
+                let track = withNode(track0, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () -> {
+                    bindLive(() -> (curRatio(), (sp.indeterminateFn)(), getAnim(phase), (useTheme()).isDark), _ ->
+                        markNodePaintDirty(track0.tree, track0.id)
+                    )
+                }));
+                if (sp.showLabel || strLen(sp.labelText) > 0) {
                     col([
                         row([
                             if (strLen(sp.labelText) > 0)
@@ -329,32 +326,37 @@ instance IntoView ProgressSpec {
                         ]) |> fillW |> gap(8.0) |> alignMid,
                         track,
                     ]) |> fillW |> gap(6.0) |> alignStretch
-                } else track;
-                let _ = th0;
-                withLbl
+                } else track
             },
             ProgressRing -> {
                 let d = progressRingPxOf(sp);
                 let sw = progressStrokeOf(sp);
-                let ring = dslCanvas((p: Painter, inner: Rect) -> {
+                let ring0 = dslCanvas((p: Painter, inner: Rect) -> {
                     let curTh = useTheme();
                     let cx = inner.x + inner.w * 0.5;
                     let cy = inner.y + inner.h * 0.5;
                     let rad = maxFloat(1.0, minFloat(inner.w, inner.h) * 0.5 - sw * 0.5 - 0.5);
                     let twoPi = pi() * 2.0;
-                    drawThinArc(p, cx, cy, rad, 0.0, twoPi, sw, curTh.colors.surfaceAlt, 36);
+                    // Distinct hairline track on both Light Paper and Dark Obsidian themes.
+                    let trackCol = if (curTh.isDark) withAlpha(curTh.colors.ink, 36) else withAlpha(curTh.colors.ink, 28);
+                    drawThinArc(p, cx, cy, rad, 0.0, twoPi, sw, trackCol, 36);
                     let fg = progressFillColor(curTh, sp.tone);
                     if ((sp.indeterminateFn)()) {
                         let start = if (isFeedbackReducedMotion()) 0.0 - pi() * 0.5 else getAnim(phase) * twoPi - pi() * 0.5;
                         drawThinArc(p, cx, cy, rad, start, twoPi * 0.30, sw, fg, 18)
                     } else {
-                        let r = progressClampRatio((sp.valueFn)(), sp.maxVal);
+                        let r = curRatio();
                         if (r > 0.001) {
                             let segs = if (r > 0.66) 36 else if (r > 0.33) 24 else 16;
                             drawThinArc(p, cx, cy, rad, 0.0 - pi() * 0.5, twoPi * r, sw, fg, segs)
                         }
                     }
                 }) |> width(d) |> height(d);
+                let ring = withNode(ring0, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () -> {
+                    bindLive(() -> (curRatio(), (sp.indeterminateFn)(), getAnim(phase), (useTheme()).isDark), _ ->
+                        markNodePaintDirty(ring0.tree, ring0.id)
+                    )
+                }));
                 if (sp.showLabel || strLen(sp.labelText) > 0) {
                     row([
                         ring,
@@ -368,12 +370,7 @@ instance IntoView ProgressSpec {
                 } else ring
             },
         };
-        let repainted = withNode(core, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () -> {
-            bindLive(() -> ((sp.valueFn)(), (sp.indeterminateFn)(), getAnim(phase)), _ ->
-                markNodePaintDirty(core.tree, core.id)
-            )
-        }));
-        let ariaV = repainted |> ariaLabel(accessibleBase) |> ariaRole("progressbar") |> ariaBusy(sp.indeterminateFn);
+        let ariaV = core |> ariaLabel(accessibleBase) |> ariaRole("progressbar") |> ariaBusy(sp.indeterminateFn);
         if (strLen(sp.tid) > 0) ariaV |> testId(sp.tid) else ariaV
     }
 }
@@ -668,7 +665,7 @@ instance IntoView AlertSpec {
         let buildStrip = () -> {
             let icView = if (sp.showIcon) {
                 let spec = match sp.customIcon { Some(c) -> c, None -> alertDefaultIcon(sp.tone) };
-                row([iconDsl(spec) |> iconSize(16.0) |> ink(accentTok)]) |> padTRBL(2.0, 0.0, 0.0, 0.0) |> alignMid
+                row([icon(spec) |> iconSize(16.0) |> ink(accentTok)]) |> padTRBL(2.0, 0.0, 0.0, 0.0) |> alignMid
             } else empty();
             let actView = match sp.actionViewOpt {
                 Some(r) -> row([r()]) |> padTRBL(4.0, 0.0, 0.0, 0.0) |> alignMid,

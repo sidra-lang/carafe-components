@@ -9,10 +9,10 @@ use std.control.{(|>)}
 use carafe.geom.{SizeFixed}
 use carafe.signal.{Live, withOwner, bindLive, effect}
 use carafe.paint.{iconFlagStroke, iconFlagFill, iconFlagFillStroke}
-use carafe.flex.{TreeNode, markNodeLayoutDirty, markNodePaintDirty}
-use carafe.view.{View, allocNode, withNode, width, height}
+use carafe.tree.{NodeIcon, TreeNode, nodeCustomTextColor, nodeEnsureOwner, nodeHeight, nodeIcon, nodeTextColor, nodeWidth, setNodeHeight, setNodeIcon, setNodeTextColor, setNodeWidth, markNodeLayoutDirty, markNodePaintDirty}
+use carafe.dsl.{Build, emptyBox}
+use carafe.view.{View, withNode, width, height}
 use carafe_ui.theme.theme
-use carafe.tree.{nodeCustomTextColor, nodeEnsureOwner, nodeHeight, nodeTextColor, nodeWidth, setNodeHeight, setNodeTextColor, setNodeWidth}
 
 /// Vector icon specification on a square `viewBox x viewBox` grid (default `24.0`).
 /// `strokeWidth` is specified in logical output pixels (`1.5` default) so icons retain
@@ -76,22 +76,27 @@ pub def withViewBox(spec: IconSpec, vb: Float): IconSpec = IconSpec {
 /// First-class crisp vector icon view (polymorphic over `Live s IconSpec`).
 /// Defaults to `16x16` logical px, `1.5px` optical stroke width, and reactive `theme().ink`.
 /// Customize with `|> iconSize(sz)`, `|> strokeWidth(sw)`, and `|> ink(color)`.
-pub def (Live s IconSpec) => icon(src: s): View = {
-    let v = allocNode() |> width(16.0) |> height(16.0);
+pub def (Live s IconSpec) => icon(src: s): View / Build = {
+    let v = emptyBox() |> width(16.0) |> height(16.0);
     withNode(v, (n: TreeNode) -> {
-        carafe.tree.setNodeIcon(n, NodeIcon { ..carafe.tree.nodeIcon(n), hasIcon: true });
+        setNodeIcon(n, NodeIcon { ..nodeIcon(n), hasIcon: true });
         withOwner(nodeEnsureOwner(n), () -> {
             bindLive(src, (spec: IconSpec) -> {
-                let nextSw = if ((carafe.tree.nodeIcon(n)).customStroke) (carafe.tree.nodeIcon(n)).strokeWidth else spec.strokeWidth;
-                let changed = (carafe.tree.nodeIcon(n)).path != spec.path
-                    || (carafe.tree.nodeIcon(n)).viewBox != spec.viewBox
-                    || (carafe.tree.nodeIcon(n)).strokeWidth != nextSw
-                    || (carafe.tree.nodeIcon(n)).flags != spec.flags;
+                let cur = nodeIcon(n);
+                let nextSw = if (cur.customStroke) cur.strokeWidth else spec.strokeWidth;
+                let changed = cur.path != spec.path
+                    || cur.viewBox != spec.viewBox
+                    || cur.strokeWidth != nextSw
+                    || cur.flags != spec.flags;
                 if (changed) {
-                    carafe.tree.setNodeIcon(n, NodeIcon { ..carafe.tree.nodeIcon(n), path: spec.path });
-                    carafe.tree.setNodeIcon(n, NodeIcon { ..carafe.tree.nodeIcon(n), viewBox: spec.viewBox });
-                    carafe.tree.setNodeIcon(n, NodeIcon { ..carafe.tree.nodeIcon(n), strokeWidth: nextSw });
-                    carafe.tree.setNodeIcon(n, NodeIcon { ..carafe.tree.nodeIcon(n), flags: spec.flags });
+                    setNodeIcon(n, NodeIcon {
+                        ..cur,
+                        hasIcon: true,
+                        path: spec.path,
+                        viewBox: spec.viewBox,
+                        strokeWidth: nextSw,
+                        flags: spec.flags,
+                    });
                     markNodePaintDirty(v.tree, v.id)
                 }
             });
@@ -881,3 +886,12 @@ pub def allBuiltinIcons(): List (String, IconSpec) = [
     ("calendar-days", iconCalendarDays()),
     ("history", iconHistory()),
 ]
+
+/// Minimalist architectural Carafe brand mark: geometric pour-over vessel silhouette
+/// with flared pouring rim, tapered neck, flat grounded base, and crisp liquid meniscus line.
+/// Designed to remain razor-sharp at `16px–24px` (zero gradients, single uniform optical stroke).
+pub def iconCarafe(): IconSpec =
+    withStrokeWidth(
+        iconPath("M8 4H16 M8 4L10 9.4C10.2 10 10.1 10.7 9.7 11.2L5.7 16.8C4.8 18.1 5.7 20 7.3 20H16.7C18.3 20 19.2 18.1 18.3 16.8L14.3 11.2C13.9 10.7 13.8 10 14 9.4L16 4 M7.1 15.2H16.9"),
+        1.75
+    )

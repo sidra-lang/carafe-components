@@ -14,7 +14,7 @@ use carafe.signal.{Signal, signal, get, set, peek, setEq, effect, withOwner, bin
 use carafe.hmr.hmrSignal
 use carafe.reactive.Env
 use carafe.async.pasteText
-use carafe.text.{editNew}
+use carafe.text.{TextEdit, editNew}
 use carafe.tree.{
     TreeNode, nodeEditState, nodeEnsureOwner,
     setNodeBg, setNodeBorderColor, setNodeBorders, setNodeCaretColor, setNodeCursor,
@@ -537,42 +537,106 @@ def repeatBullets(count: Int): String = {
     @out
 }
 
-/// Reconcile a masked display edit (where existing chars render as `•`) back into the real password string.
-pub def passwordSyncMasked(prevReal: String, nextDisp: String): String = {
-    let n = strLen(nextDisp);
-    if (n == 0) ""
-    else {
-        let prevLen = utf8CpLen(prevReal);
-        let dispCps = utf8CpLen(nextDisp);
-        // Count leading bullet characters
-        let leadBullets = cell 0;
-        let i = cell 0;
-        while (@i < n && isBulletAt(nextDisp, @i, n)) {
-            leadBullets <- @leadBullets + 1;
-            i <- @i + 3
-        };
-        if (@i == n) {
-            // All bullets: pure deletion (or unchanged length)
-            let keep = if (dispCps < prevLen) dispCps else prevLen;
-            strSlice(prevReal, 0, utf8PrefixBytes(prevReal, keep))
+def utf8ByteToCpIdx(s: String, targetByte: Int): Int = {
+    let n = strLen(s);
+    let lim = if (targetByte < 0) 0 else if (targetByte > n) n else targetByte;
+    let i = cell 0;
+    let cnt = cell 0;
+    while (@i < lim) {
+        let b = strByteAt(s, @i) & 255;
+        let step = if (b < 0x80) 1
+            else if (b >= 0xF0) 4
+            else if (b >= 0xE0) 3
+            else if (b >= 0xC0) 2
+            else 1;
+        if (@i + step > lim) {
+            i <- lim
         } else {
-            // Count trailing bullet characters
-            let endByte = cell n;
-            let trailBullets = cell 0;
-            while (@endByte >= @i + 3 && isBulletAt(nextDisp, @endByte - 3, n)) {
-                trailBullets <- @trailBullets + 1;
-                endByte <- @endByte - 3
+            i <- @i + step;
+            cnt <- @cnt + 1
+        }
+    };
+    @cnt
+}
+
+def utf8CpSlice(s: String, startCp: Int, endCp: Int): String = {
+    let total = utf8CpLen(s);
+    let lo = if (startCp < 0) 0 else if (startCp > total) total else startCp;
+    let hi = if (endCp < lo) lo else if (endCp > total) total else endCp;
+    strSlice(s, utf8PrefixBytes(s, lo), utf8PrefixBytes(s, hi))
+}
+
+/// Clamp a character cursor index into `[0, maxChars]`.
+pub verified def passwordClampCursorChars(cursor: Int, maxChars: Int): Int
+    requires maxChars >= 0
+    ensures c -> c >= 0 && c <= maxChars
+        && (cursor < 0 ==> c == 0)
+        && (cursor > maxChars ==> c == maxChars)
+        && (cursor >= 0 && cursor <= maxChars ==> c == cursor)
+= if (cursor < 0) 0 else if (cursor > maxChars) maxChars else cursor
+
+/// Reconcile a masked display edit (where existing chars render as `•`) back into the real password
+/// AND compute the exact preserved cursor position in Unicode code points: `(nextSecret, nextCursorChars)`.
+pub def passwordSyncMaskedWithCursor(
+    prevReal: String,
+    prevMaskLen: Int,
+    nextDisp: String,
+    nextCursorByte: Int
+): (String, Int) = {
+    let pChars = utf8CpLen(prevReal);
+    let pLen = if (prevMaskLen >= 0 && prevMaskLen == pChars) prevMaskLen else pChars;
+    let n = strLen(nextDisp);
+    if (n == 0) ("", 0)
+    else {
+        let firstIns = cell (-1);
+        let lastIns = cell (-1);
+        let i = cell 0;
+        let ci = cell 0;
+        while (@i < n) {
+            let isBul = isBulletAt(nextDisp, @i, n);
+            if (!isBul) {
+                if (@firstIns < 0) { firstIns <- @ci };
+                lastIns <- @ci
             };
-            let inserted = strSlice(nextDisp, @i, @endByte);
-            let pLead = if (@leadBullets > prevLen) prevLen else @leadBullets;
-            let maxTrail = prevLen - pLead;
-            let pTrail = if (@trailBullets > maxTrail) maxTrail else @trailBullets;
-            let preBytes = utf8PrefixBytes(prevReal, pLead);
-            let sufStartCp = prevLen - pTrail;
-            let sufBytes = utf8PrefixBytes(prevReal, sufStartCp);
-            strSlice(prevReal, 0, preBytes) + inserted + strSlice(prevReal, sufBytes, strLen(prevReal))
+            let b = strByteAt(nextDisp, @i) & 255;
+            let step = if (b < 0x80) 1
+                else if (b >= 0xF0) 4
+                else if (b >= 0xE0) 3
+                else if (b >= 0xC0) 2
+                else 1;
+            i <- @i + (if (@i + step > n) n - @i else step);
+            ci <- @ci + 1
+        };
+        let totalCps = @ci;
+        if (@firstIns >= 0) {
+            let lead = @firstIns;
+            let trail = totalCps - (@lastIns + 1);
+            let inserted = utf8CpSlice(nextDisp, @firstIns, @lastIns + 1);
+            let safeLead = passwordClampCursorChars(lead, pChars);
+            let remEnd = pLen - trail;
+            let safeEnd = if (remEnd < safeLead) safeLead else passwordClampCursorChars(remEnd, pChars);
+            let nextReal = utf8CpSlice(prevReal, 0, safeLead) + inserted + utf8CpSlice(prevReal, safeEnd, pChars);
+            (nextReal, safeLead + utf8CpLen(inserted))
+        } else {
+            // Pure deletion (or unchanged bullet string): remove at cursor position.
+            let curCp = utf8ByteToCpIdx(nextDisp, nextCursorByte);
+            if (totalCps < pLen) {
+                let delCount = pLen - totalCps;
+                let delStart = passwordClampCursorChars(curCp, totalCps);
+                let delEnd = passwordClampCursorChars(delStart + delCount, pChars);
+                let nextReal = utf8CpSlice(prevReal, 0, delStart) + utf8CpSlice(prevReal, delEnd, pChars);
+                (nextReal, delStart)
+            } else {
+                (prevReal, passwordClampCursorChars(curCp, pChars))
+            }
         }
     }
+}
+
+/// Reconcile a masked display edit (where existing chars render as `•`) back into the real password string.
+pub def passwordSyncMasked(prevReal: String, nextDisp: String): String = {
+    let (nextReal, _) = passwordSyncMaskedWithCursor(prevReal, utf8CpLen(prevReal), nextDisp, strLen(nextDisp));
+    nextReal
 }
 
 /// Pipeable builder spec for `passwordField`.
@@ -634,15 +698,44 @@ instance IntoView PasswordFieldSpec {
     def intoView(sp: PasswordFieldSpec): View / {Build, Env} = {
         let revealed = signal(sp.initialRevealed);
         let maskedSig = signal(repeatBullets(utf8CpLen(peek(sp.sig))));
+        let lastMaskLenRef = cell utf8CpLen(peek(sp.sig));
         let syncing = cell false;
 
         let applyMaskFromReal = (realVal: String) -> {
-            let expected = repeatBullets(utf8CpLen(realVal));
+            let cps = utf8CpLen(realVal);
+            let expected = repeatBullets(cps);
+            lastMaskLenRef <- cps;
             if (peek(maskedSig) != expected) {
                 syncing <- true;
                 let _ = setEq(maskedSig, expected);
                 syncing <- false
             }
+        };
+
+        let findTextInput = (t: carafe.tree.UiTree, root: TreeNode) -> {
+            let found: Cell (Option TreeNode) = cell None;
+            let visit = (cur: TreeNode, depth: Int) -> {
+                if (depth <= 8 && match @found { None -> true, Some(_) -> false }) {
+                    if (carafe.tree.nodeIsTextInput(cur)) {
+                        found <- Some(cur)
+                    } else {
+                        let cnt = carafe.tree.nodeChildCount(cur);
+                        let idx = cell 0;
+                        while (@idx < cnt) {
+                            match carafe.tree.nodeChildAt(cur, @idx) {
+                                Some(cid) -> match carafe.tree.treeGet(t, cid) {
+                                    Some(ch) -> visit(ch, depth + 1),
+                                    None -> (),
+                                },
+                                None -> (),
+                            };
+                            idx <- @idx + 1
+                        }
+                    }
+                }
+            };
+            visit(root, 0);
+            @found
         };
 
         let fieldSlot = switchView(revealed, (vis: Bool) -> {
@@ -661,7 +754,7 @@ instance IntoView PasswordFieldSpec {
             intoView(tf4)
         }) |> growW(1.0) |> minWidth(0.0);
 
-        // Keep real password signal and masked bullets bidirectionally synchronized.
+        // Keep real password signal and masked bullets bidirectionally synchronized with cursor preservation.
         let hooked = carafe.view.withNode(fieldSlot, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () -> {
             bindLive(sp.sig, realVal -> {
                 if (!(@syncing) && !(peek(revealed))) {
@@ -673,11 +766,30 @@ instance IntoView PasswordFieldSpec {
                     let prevReal = peek(sp.sig);
                     let expected = repeatBullets(utf8CpLen(prevReal));
                     if (dispVal != expected) {
-                        let nextReal = passwordSyncMasked(prevReal, dispVal);
+                        let inputOpt = findTextInput(fieldSlot.tree, n);
+                        let curByte = match inputOpt {
+                            Some(inp) -> (nodeEditState(inp)).cursor,
+                            None -> strLen(dispVal),
+                        };
+                        let (nextReal, nextCursorChars) = passwordSyncMaskedWithCursor(
+                            prevReal, @lastMaskLenRef, dispVal, curByte
+                        );
+                        let nextCps = utf8CpLen(nextReal);
+                        let nextMask = repeatBullets(nextCps);
+                        lastMaskLenRef <- nextCps;
                         syncing <- true;
                         let _ = setEq(sp.sig, nextReal);
-                        let _ = setEq(maskedSig, repeatBullets(utf8CpLen(nextReal)));
-                        syncing <- false
+                        let _ = setEq(maskedSig, nextMask);
+                        syncing <- false;
+                        match inputOpt {
+                            Some(inp) -> {
+                                let targetByte = utf8PrefixBytes(nextMask, nextCursorChars);
+                                setNodeEditState(inp, TextEdit { ..editNew(nextMask), cursor: targetByte, anchor: targetByte });
+                                setTreeImeStateGen(fieldSlot.tree, treeImeStateGen(fieldSlot.tree) + 1);
+                                markNodePaintDirty(fieldSlot.tree, carafe.tree.nodeIdOf(inp))
+                            },
+                            None -> (),
+                        }
                     }
                 }
             })

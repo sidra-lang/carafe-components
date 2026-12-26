@@ -15,11 +15,11 @@ use std.vec.{Vec, vecNew, vecPush, vecToList}
 use std.str.intToStr
 use carafe.geom.{CursorPointer, CursorNotAllowed, maxFloat}
 use carafe.color.{Color, transparent, withAlpha}
-use carafe.anim.easeOut
+use carafe.anim.{Instant, easeOut}
 use carafe.reactive.Env
 use carafe.signal.{Signal, signal, get, set, peek, setEq, (:=)}
 use carafe.motion.{transitionSpec, collapsibleReveal}
-use carafe.tree.{TreeNode, NodeIcon, setNodeIcon, setNodeFocusable, markNodePaintDirty}
+use carafe.tree.{TreeNode, setNodeFocusable}
 use carafe.view.{
     View, withNode,
     fillW, growW, width, height, minWidth, minHeight,
@@ -29,25 +29,10 @@ use carafe.view.{
     onClick, onKey, testId
 }
 use carafe.dsl.{Build, empty, emptyBox, col, row, text, when, switchView, buildList, emit}
-use carafe_ui.theme.{T, tok, isTouchScale}
-use carafe_ui.icon.{IconSpec, iconChevronRight, iconChevronDown, iconChevronLeft, iconClose}
+use carafe_ui.theme.{T, themeReducedMotion, tok, isTouchScale}
+use carafe_ui.icon.{IconSpec, icon, iconSize, iconChevronRight, iconChevronDown, iconChevronLeft, iconClose}
 use carafe_ui.a11y.{ariaRole, ariaExpanded, ariaSelected, focusVisibleRing}
 use carafe_ui.ui.{IntoView, intoView}
-
-def stIconDsl(spec: IconSpec, sz: Float): View / Build = {
-    let v = emptyBox() |> width(sz) |> height(sz);
-    withNode(v, (n: TreeNode) -> {
-        setNodeIcon(n, NodeIcon {
-            ..carafe.tree.nodeIcon(n),
-            hasIcon: true,
-            path: spec.path,
-            viewBox: spec.viewBox,
-            strokeWidth: spec.strokeWidth,
-            flags: spec.flags,
-        });
-        markNodePaintDirty(v.tree, v.id)
-    })
-}
 
 def stStrListContains(xs: List String, target: String): Bool = {
     let found = cell false;
@@ -182,7 +167,7 @@ instance IntoView AccordionSpec {
                 let isLast = i == nItems - 1;
                 let trigger0 = row([
                     match item.accIconSpec {
-                        Some(ic) -> stIconDsl(ic, 15.0) |> ink(if (dis) T.inkSubtle else T.inkMuted),
+                        Some(ic) -> icon(ic) |> iconSize(15.0) |> ink(if (dis) T.inkSubtle else T.inkMuted),
                         None -> empty(),
                     },
                     col([
@@ -201,8 +186,8 @@ instance IntoView AccordionSpec {
                         else empty(),
                     ]) |> growW(1.0) |> minWidth(0.0) |> gap(1.0) |> alignStretch,
                     row([
-                        when(isExpFn, () -> stIconDsl(iconChevronDown(), 14.5) |> ink(T.inkMuted)),
-                        when(() -> !(isExpFn()), () -> stIconDsl(iconChevronRight(), 14.5) |> ink(T.inkMuted)),
+                        when(isExpFn, () -> icon(iconChevronDown()) |> iconSize(14.5) |> ink(T.inkMuted)),
+                        when(() -> !(isExpFn()), () -> icon(iconChevronRight()) |> iconSize(14.5) |> ink(T.inkMuted)),
                     ]) |> alignMid |> justifyMid,
                 ])
                     |> fillW
@@ -247,6 +232,86 @@ instance IntoView AccordionSpec {
         });
         let root = col(panels) |> fillW |> alignStretch |> bg(T.surface) |> clip |> testId(sp.tid);
         if (sp.bordered) root |> border(1.0, T.line) |> radius(T.radiusMd) else root
+    }
+}
+
+// ============================================================================
+// 1b. Collapsible (General-Purpose Smooth Height-Interpolated Reveal)
+// ============================================================================
+
+/// Pipeable builder spec for general-purpose `collapsible` (e.g. thinking chains, tool calls).
+pub data CollapsibleSpec {
+    openFn: () -> Bool,
+    onToggleFn: () -> Void,
+    headerFn: Bool -> View / {Build, Env},
+    bodyFn: () -> View / {Build, Env},
+    bordered: Bool,
+    tid: String,
+}
+
+/// Construct a general-purpose `collapsible` bound to `Signal Bool`.
+pub def collapsible(
+    open: Signal Bool,
+    header: () -> View / {Build, Env},
+    body: () -> View / {Build, Env}
+): View / {Build, Env} =
+    intoView(collapsibleSpec(() -> get(open), () -> { let _ = setEq(open, !(peek(open))); () }, _ -> header(), body))
+
+/// Construct a controlled `collapsible` driven by `(openFn, onToggle)`.
+pub def collapsibleOn(
+    openFn: () -> Bool,
+    onToggle: () -> Void,
+    header: () -> View / {Build, Env},
+    body: () -> View / {Build, Env}
+): View / {Build, Env} =
+    intoView(collapsibleSpec(openFn, onToggle, _ -> header(), body))
+
+/// Construct a pipeable `CollapsibleSpec` with full header state (`isOpen`) and border customization.
+pub def collapsibleSpec(
+    openFn: () -> Bool,
+    onToggle: () -> Void,
+    header: Bool -> View / {Build, Env},
+    body: () -> View / {Build, Env}
+): CollapsibleSpec = CollapsibleSpec {
+    openFn: openFn,
+    onToggleFn: onToggle,
+    headerFn: header,
+    bodyFn: body,
+    bordered: false,
+    tid: "ui-collapsible",
+}
+
+pub def collapsibleBordered(flag: Bool): CollapsibleSpec -> CollapsibleSpec = sp ->
+    CollapsibleSpec { ..sp, bordered: flag }
+pub def collapsibleTestId(tid: String): CollapsibleSpec -> CollapsibleSpec = sp ->
+    CollapsibleSpec { ..sp, tid: tid }
+
+instance IntoView CollapsibleSpec {
+    def intoView(sp: CollapsibleSpec): View / {Build, Env} = {
+        let head = row([
+            (sp.headerFn)(sp.openFn()),
+        ])
+            |> fillW
+            |> alignMid
+            |> hoverBg(T.surfaceHover)
+            |> radius(T.radiusSm)
+            |> cursor(CursorPointer)
+            |> onClick(sp.onToggleFn)
+            |> ariaRole("button")
+            |> ariaExpanded(sp.openFn)
+            |> testId(sp.tid + "-trigger");
+        let panel = collapsibleReveal(
+            sp.openFn,
+            if (themeReducedMotion()) transitionSpec(Instant, Instant)
+            else transitionSpec(easeOut(220.0), easeOut(180.0)),
+            () -> empty(),
+            () -> col([(sp.bodyFn)()]) |> fillW |> alignStretch |> testId(sp.tid + "-body")
+        ) |> fillW;
+        let root0 = col([head, panel]) |> fillW |> alignStretch;
+        let root1 = if (sp.bordered) {
+            root0 |> bg(T.surface) |> border(1.0, T.line) |> radius(T.radiusMd) |> clip
+        } else root0;
+        if (strLen(sp.tid) > 0) root1 |> testId(sp.tid) else root1
     }
 }
 
@@ -359,7 +424,7 @@ instance IntoView AvatarSpec {
     def intoView(sp: AvatarSpec): View / {Build, Env} = {
         let px = avatarPx(sp.avSize);
         let content = match sp.iconSpecOpt {
-            Some(ic) -> stIconDsl(ic, px * 0.5) |> ink(tok(th -> match sp.inkOverride { Some(c) -> c, None -> th.colors.inkMuted })),
+            Some(ic) -> icon(ic) |> iconSize(px * 0.5) |> ink(tok(th -> match sp.inkOverride { Some(c) -> c, None -> th.colors.inkMuted })),
             None -> {
                 let txt = if (strLen(sp.initialsOverride) > 0) sp.initialsOverride else avatarExtractInitials(sp.label);
                 text(txt)
@@ -542,12 +607,12 @@ instance IntoView TagSpec {
         let clickable = match sp.onClickOpt { Some(_) -> true, None -> false };
         let hasClose = match sp.onCloseOpt { Some(_) -> true, None -> false };
         let leadIc = match sp.iconSpecOpt {
-            Some(ic) -> stIconDsl(ic, 12.0) |> ink(fgTok),
+            Some(ic) -> icon(ic) |> iconSize(12.0) |> ink(fgTok),
             None -> empty(),
         };
         let closeBtn = match sp.onCloseOpt {
             Some(cb) -> {
-                let b0 = row([stIconDsl(iconClose(), 10.5) |> ink(fgTok)])
+                let b0 = row([icon(iconClose()) |> iconSize(10.5) |> ink(fgTok)])
                     |> width(tok(th -> if (isTouchScale(th)) 24.0 else 16.0))
                     |> height(tok(th -> if (isTouchScale(th)) 24.0 else 16.0))
                     |> alignMid
@@ -675,7 +740,7 @@ instance IntoView BreadcrumbSpec {
             let emitItem = (it: BreadcrumbItem, isLast: Bool, idx: Int) -> {
                 emitSep();
                 let ic = match it.bcIconSpec {
-                    Some(spec) -> stIconDsl(spec, 13.0) |> ink(if (isLast) T.ink else T.inkMuted),
+                    Some(spec) -> icon(spec) |> iconSize(13.0) |> ink(if (isLast) T.ink else T.inkMuted),
                     None -> empty(),
                 };
                 let clickable = !isLast && match it.bcOnPress { Some(_) -> true, None -> false };
@@ -870,7 +935,7 @@ instance IntoView PaginationSpec {
             let hasNext = cur < total;
             let pageBtnH = tok(th -> if (isTouchScale(th)) th.metrics.controlMdH else 30.0);
             let prevBtn = row([
-                stIconDsl(iconChevronLeft(), 14.0) |> ink(if (hasPrev) T.ink else T.inkSubtle),
+                icon(iconChevronLeft()) |> iconSize(14.0) |> ink(if (hasPrev) T.ink else T.inkSubtle),
             ])
                 |> width(pageBtnH)
                 |> height(pageBtnH)
@@ -887,7 +952,7 @@ instance IntoView PaginationSpec {
                 |> onClick(() -> if (hasPrev) (sp.onChangeFn)(pageClamp(cur - 1, total)))
                 |> testId(sp.tid + "-prev");
             let nextBtn = row([
-                stIconDsl(iconChevronRight(), 14.0) |> ink(if (hasNext) T.ink else T.inkSubtle),
+                icon(iconChevronRight()) |> iconSize(14.0) |> ink(if (hasNext) T.ink else T.inkSubtle),
             ])
                 |> width(pageBtnH)
                 |> height(pageBtnH)

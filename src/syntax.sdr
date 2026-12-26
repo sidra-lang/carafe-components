@@ -1,0 +1,842 @@
+// Carafe Components Layer 6 (`carafe_ui.syntax`):
+// Pure-Sidra syntax highlighter, reusable copy button/chip, and flat code block component.
+// Shared directly with `carafe_ui.markdown.renderCodeBlock` (zero duplicate rendering logic).
+//
+// Zero host FFI; zero `carafe.flex`; zero L3 / CPS promotion; zero gradients; zero shadows.
+
+use std.option.{Option, Some, None}
+use std.control.{(|>)}
+use std.list.listRev
+use std.str.{strTrim, strStartsWith, intToStr}
+use std.vec.{Vec, vecNew, vecPush, vecLen, vecGet}
+use carafe.geom.{CursorPointer, maxFloat}
+use carafe.color.{Color, hex, transparent, withAlpha}
+use carafe.reactive.Env
+use carafe.signal.{signal, get, peek, setEq, withOwner, onCleanup, bindLive, (:=)}
+use carafe.async.{copyText, setTimeout, clearTimer}
+use carafe.text.{TextSpan, SpanStyle, SpanColor, spanPlain, spanColor}
+use carafe.tree.{TreeNode, TextBlockRole, RoleCodeBlock, nodeEnsureOwner, nodeSelectionColor, setNodeSelectionColor, markNodePaintDirty}
+use carafe.dsl.{Build, empty, emptyBox, spacer, col, row, scrollBoxX, text, richText, buildList, emit}
+use carafe.view.{
+    View, withNode,
+    fillW, width, height, minWidth, maxHeight, padXY, padTRBL, gap,
+    alignStart, alignMid, alignStretch, justifyMid, clip,
+    bg, hoverBg, activeBg, borderTRBL, radius,
+    size, lineHeight, weight, mono, tabularNums, maxLines, selectable, textBlockRole, ink,
+    cursor, onClick, ariaLabel, testId
+}
+use carafe.locale.uiLabels
+use carafe_ui.theme.{T, Theme, useTheme, tok}
+use carafe_ui.icon.{icon, iconSize, iconCopy, iconCheck}
+use carafe_ui.ui.{IntoView}
+
+// ============================================================================
+// Pure Bounds & String Helpers (Verified Kernels)
+// ============================================================================
+
+/// Clamp a slice `[lo, hi]` strictly into `[0, n]` with `lo <= hi`.
+pub verified def syntaxClampSlice(lo: Int, hi: Int, n: Int): (Int, Int)
+    requires n >= 0
+    ensures res -> {
+        let (a, b) = res;
+        a >= 0 && a <= b && b <= n
+    }
+= {
+    let a = if (lo < 0) 0 else if (lo > n) n else lo;
+    let b0 = if (hi < 0) 0 else if (hi > n) n else hi;
+    let b = if (b0 < a) a else b0;
+    (a, b)
+}
+
+/// Count logical lines in a code string (minimum 1 for empty string).
+pub def syntaxLineCount(code: String): Int = {
+    let n = strLen(code);
+    if (n == 0) 1
+    else {
+        let lines = cell 1;
+        let i = cell 0;
+        while (@i < n) {
+            if ((strByteAt(code, @i) & 255) == 10) {
+                lines <- @lines + 1
+            };
+            i <- @i + 1
+        };
+        @lines
+    }
+}
+
+def asciiLowerByte(b: Int): Int =
+    if (b >= 65 && b <= 90) b + 32 else b
+
+def toLowerAscii(s: String): String = {
+    let n = strLen(s);
+    let i = cell 0;
+    let hasUpper = cell false;
+    while (@i < n) {
+        let b = strByteAt(s, @i) & 255;
+        if (b >= 65 && b <= 90) { hasUpper <- true };
+        i <- @i + 1
+    };
+    if (!(@hasUpper)) s
+    else {
+        let out = cell "";
+        let j = cell 0;
+        let alpha = "abcdefghijklmnopqrstuvwxyz";
+        while (@j < n) {
+            let b = strByteAt(s, @j) & 255;
+            if (b >= 65 && b <= 90) {
+                let idx = b - 65;
+                out <- @out + strSlice(alpha, idx, idx + 1)
+            } else {
+                out <- @out + strSlice(s, @j, @j + 1)
+            };
+            j <- @j + 1
+        };
+        @out
+    }
+}
+
+/// Normalize a fenced language tag (e.g. `"rs"`, `"TS"`, `"zsh"`) to a canonical tokenizer id.
+pub def normalizeSyntaxLang(raw: String): String = {
+    let s = toLowerAscii(strTrim(raw));
+    if (s == "sdr" || s == "sidra") "sidra"
+    else if (s == "rs" || s == "rust") "rust"
+    else if (s == "js" || s == "jsx" || s == "mjs" || s == "cjs" || s == "javascript"
+          || s == "ts" || s == "tsx" || s == "mts" || s == "typescript") "js"
+    else if (s == "py" || s == "python" || s == "py3") "python"
+    else if (s == "go" || s == "golang") "go"
+    else if (s == "c" || s == "h" || s == "cpp" || s == "cc" || s == "cxx" || s == "hpp" || s == "c++") "c"
+    else if (s == "swift") "swift"
+    else if (s == "sh" || s == "bash" || s == "zsh" || s == "shell" || s == "console" || s == "fish") "shell"
+    else if (s == "json" || s == "jsonc") "json"
+    else if (s == "toml") "toml"
+    else if (s == "yaml" || s == "yml") "yaml"
+    else if (s == "sql") "sql"
+    else if (s == "html" || s == "htm" || s == "xml" || s == "svg") "html"
+    else if (s == "css" || s == "scss" || s == "less") "css"
+    else if (s == "diff" || s == "patch" || s == "udiff") "diff"
+    else if (s == "md" || s == "markdown") "markdown"
+    else s
+}
+
+// ============================================================================
+// Syntax Palette (Linear Obsidian Dark & Paper Light)
+// ============================================================================
+
+/// Semantic flat syntax highlighting palette derived from the active `Theme`.
+pub data SyntaxPalette {
+    plain: Color,
+    keyword: Color,
+    typ: Color,
+    str: Color,
+    num: Color,
+    comment: Color,
+    op: Color,
+    punct: Color,
+    attr: Color,
+    diffAdd: Color,
+    diffDel: Color,
+    diffHunk: Color,
+    heading: Color,
+}
+
+/// Derive a crisp minimalist syntax palette from a `Theme`.
+pub def syntaxPaletteForTheme(th: Theme): SyntaxPalette =
+    if (th.isDark) SyntaxPalette {
+        plain: hex(0xD8DCE3),
+        keyword: hex(0x9BA3F8),
+        typ: hex(0xFBBF24),
+        str: hex(0x6EE7B7),
+        num: hex(0x7CC4FA),
+        comment: hex(0x6B7280),
+        op: hex(0xA6B0BD),
+        punct: hex(0x88919E),
+        attr: hex(0xC4B5FD),
+        diffAdd: hex(0x4ADE80),
+        diffDel: hex(0xF87171),
+        diffHunk: hex(0x93C5FD),
+        heading: hex(0xE2E8F0),
+    } else SyntaxPalette {
+        plain: hex(0x24292F),
+        keyword: hex(0x4E5AC0),
+        typ: hex(0x953800),
+        str: hex(0x116329),
+        num: hex(0x0550AE),
+        comment: hex(0x6E7781),
+        op: hex(0x57606A),
+        punct: hex(0x6E7781),
+        attr: hex(0x6639BA),
+        diffAdd: hex(0x116329),
+        diffDel: hex(0xCF222E),
+        diffHunk: hex(0x0969DA),
+        heading: hex(0x0F1011),
+    }
+
+// ============================================================================
+// Pure-Sidra Multi-Language Tokenizer (Coalescing Adjacent Same-Color Spans)
+// ============================================================================
+
+def isIdentStartB(b: Int): Bool =
+    (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95 // a-z A-Z _
+
+def isIdentCharB(b: Int): Bool =
+    isIdentStartB(b) || (b >= 48 && b <= 57) // 0-9
+
+def isDigitB(b: Int): Bool = b >= 48 && b <= 57
+
+def isHexDigitB(b: Int): Bool =
+    isDigitB(b) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70)
+
+def isUpperB(b: Int): Bool = b >= 65 && b <= 90
+
+def byteAt(s: String, i: Int, n: Int): Int =
+    if (i >= 0 && i < n) strByteAt(s, i) & 255 else -1
+
+def pushSpan(
+    out: Vec TextSpan,
+    pendingText: Cell String,
+    pendingCol: Cell Color,
+    hasPending: Cell Bool,
+    seg: String,
+    col: Color
+): Void = {
+    if (strLen(seg) > 0) {
+        if (@hasPending && @pendingCol == col) {
+            pendingText <- @pendingText + seg
+        } else {
+            if (@hasPending) {
+                vecPush(out, spanColor(@pendingText, @pendingCol))
+            };
+            pendingText <- seg;
+            pendingCol <- col;
+            hasPending <- true
+        }
+    }
+}
+
+def flushSpans(
+    out: Vec TextSpan,
+    pendingText: Cell String,
+    pendingCol: Cell Color,
+    hasPending: Cell Bool
+): List TextSpan = {
+    if (@hasPending) {
+        vecPush(out, spanColor(@pendingText, @pendingCol));
+        hasPending <- false
+    };
+    let n = vecLen(out);
+    if (n == 0) [spanPlain("")]
+    else {
+        let acc = cell Nil;
+        let i = cell (n - 1);
+        while (@i >= 0) {
+            match vecGet(out, @i) {
+                Some(sp) -> { acc <- Cons(sp, @acc) },
+                None -> (),
+            };
+            i <- @i - 1
+        };
+        @acc
+    }
+}
+
+def isKeyword(lang: String, w: String): Bool =
+    if (lang == "sidra") {
+        w == "use" || w == "pub" || w == "def" || w == "let" || w == "data"
+        || w == "match" || w == "if" || w == "else" || w == "true" || w == "false"
+        || w == "for" || w == "in" || w == "while" || w == "cell" || w == "verified"
+        || w == "requires" || w == "ensures" || w == "invariant" || w == "decreases"
+        || w == "instance" || w == "concept" || w == "effect" || w == "with"
+        || w == "return" || w == "import" || w == "as"
+    } else if (lang == "rust") {
+        w == "fn" || w == "let" || w == "mut" || w == "pub" || w == "struct" || w == "enum"
+        || w == "impl" || w == "trait" || w == "for" || w == "in" || w == "while" || w == "loop"
+        || w == "if" || w == "else" || w == "match" || w == "return" || w == "use" || w == "mod"
+        || w == "const" || w == "static" || w == "type" || w == "where" || w == "async" || w == "await"
+        || w == "move" || w == "ref" || w == "true" || w == "false" || w == "self" || w == "Self"
+        || w == "unsafe" || w == "extern" || w == "crate" || w == "super" || w == "as"
+    } else if (lang == "js") {
+        w == "const" || w == "let" || w == "var" || w == "function" || w == "return"
+        || w == "if" || w == "else" || w == "for" || w == "while" || w == "do" || w == "switch"
+        || w == "case" || w == "break" || w == "continue" || w == "default" || w == "class"
+        || w == "extends" || w == "new" || w == "this" || w == "super" || w == "import"
+        || w == "export" || w == "from" || w == "async" || w == "await" || w == "try"
+        || w == "catch" || w == "finally" || w == "throw" || w == "typeof" || w == "instanceof"
+        || w == "interface" || w == "type" || w == "enum" || w == "true" || w == "false"
+        || w == "null" || w == "undefined" || w == "void" || w == "as" || w == "of" || w == "in"
+    } else if (lang == "python") {
+        w == "def" || w == "class" || w == "return" || w == "if" || w == "elif" || w == "else"
+        || w == "for" || w == "while" || w == "in" || w == "not" || w == "and" || w == "or"
+        || w == "import" || w == "from" || w == "as" || w == "try" || w == "except" || w == "finally"
+        || w == "raise" || w == "with" || w == "yield" || w == "lambda" || w == "pass"
+        || w == "break" || w == "continue" || w == "async" || w == "await"
+        || w == "True" || w == "False" || w == "None" || w == "self"
+    } else if (lang == "go") {
+        w == "package" || w == "import" || w == "func" || w == "var" || w == "const" || w == "type"
+        || w == "struct" || w == "interface" || w == "map" || w == "chan" || w == "if" || w == "else"
+        || w == "for" || w == "range" || w == "switch" || w == "case" || w == "default"
+        || w == "return" || w == "defer" || w == "go" || w == "select" || w == "break"
+        || w == "continue" || w == "true" || w == "false" || w == "nil"
+    } else if (lang == "c") {
+        w == "if" || w == "else" || w == "for" || w == "while" || w == "do" || w == "switch"
+        || w == "case" || w == "default" || w == "break" || w == "continue" || w == "return"
+        || w == "struct" || w == "enum" || w == "union" || w == "typedef" || w == "const"
+        || w == "static" || w == "extern" || w == "inline" || w == "void" || w == "int"
+        || w == "char" || w == "float" || w == "double" || w == "bool" || w == "long"
+        || w == "unsigned" || w == "signed" || w == "sizeof" || w == "class" || w == "namespace"
+        || w == "template" || w == "auto" || w == "public" || w == "private" || w == "virtual"
+        || w == "true" || w == "false" || w == "NULL" || w == "nullptr"
+    } else if (lang == "swift") {
+        w == "func" || w == "let" || w == "var" || w == "struct" || w == "class" || w == "enum"
+        || w == "protocol" || w == "extension" || w == "import" || w == "if" || w == "else"
+        || w == "guard" || w == "switch" || w == "case" || w == "default" || w == "for"
+        || w == "in" || w == "while" || w == "return" || w == "throws" || w == "throw"
+        || w == "try" || w == "catch" || w == "async" || w == "await" || w == "public"
+        || w == "private" || w == "internal" || w == "static" || w == "self" || w == "Self"
+        || w == "true" || w == "false" || w == "nil"
+    } else if (lang == "shell") {
+        w == "if" || w == "then" || w == "else" || w == "elif" || w == "fi" || w == "for"
+        || w == "in" || w == "do" || w == "done" || w == "while" || w == "case" || w == "esac"
+        || w == "function" || w == "return" || w == "export" || w == "local" || w == "echo"
+        || w == "exit" || w == "set" || w == "cd" || w == "true" || w == "false"
+    } else if (lang == "sql") {
+        let lw = toLowerAscii(w);
+        lw == "select" || lw == "from" || lw == "where" || lw == "insert" || lw == "into"
+        || lw == "values" || lw == "update" || lw == "set" || lw == "delete" || lw == "create"
+        || lw == "table" || lw == "index" || lw == "drop" || lw == "alter" || lw == "join"
+        || lw == "left" || lw == "right" || lw == "inner" || lw == "outer" || lw == "on"
+        || lw == "group" || lw == "by" || lw == "order" || lw == "having" || lw == "limit"
+        || lw == "offset" || lw == "as" || lw == "and" || lw == "or" || lw == "not"
+        || lw == "null" || lw == "is" || lw == "in" || lw == "distinct" || lw == "count"
+        || lw == "sum" || lw == "asc" || lw == "desc" || lw == "true" || lw == "false"
+    } else if (lang == "json" || lang == "toml" || lang == "yaml") {
+        w == "true" || w == "false" || w == "null" || w == "nil"
+    } else false
+
+def hashComments(lang: String): Bool =
+    lang == "python" || lang == "shell" || lang == "toml" || lang == "yaml"
+
+def slashComments(lang: String): Bool =
+    lang == "sidra" || lang == "rust" || lang == "js" || lang == "go"
+    || lang == "c" || lang == "swift" || lang == "css"
+
+def highlightDiff(code: String, pal: SyntaxPalette): List TextSpan = {
+    let out: Vec TextSpan = vecNew();
+    let pText = cell "";
+    let pCol = cell pal.plain;
+    let pHas = cell false;
+    let n = strLen(code);
+    let i = cell 0;
+    while (@i < n) {
+        let s = @i;
+        while (@i < n && byteAt(code, @i, n) != 10) { i <- @i + 1 };
+        let line = strSlice(code, s, @i);
+        let col = if (strStartsWith(line, "+++") || strStartsWith(line, "---") || strStartsWith(line, "diff ") || strStartsWith(line, "index ")) pal.attr
+            else if (strStartsWith(line, "@@")) pal.diffHunk
+            else if (strStartsWith(line, "+")) pal.diffAdd
+            else if (strStartsWith(line, "-")) pal.diffDel
+            else pal.plain;
+        pushSpan(out, pText, pCol, pHas, line, col);
+        if (@i < n) {
+            pushSpan(out, pText, pCol, pHas, "\n", pal.plain);
+            i <- @i + 1
+        }
+    };
+    flushSpans(out, pText, pCol, pHas)
+}
+
+def highlightMarkdownSrc(code: String, pal: SyntaxPalette): List TextSpan = {
+    let out: Vec TextSpan = vecNew();
+    let pText = cell "";
+    let pCol = cell pal.plain;
+    let pHas = cell false;
+    let n = strLen(code);
+    let i = cell 0;
+    while (@i < n) {
+        let s = @i;
+        while (@i < n && byteAt(code, @i, n) != 10) { i <- @i + 1 };
+        let line = strSlice(code, s, @i);
+        let col = if (strStartsWith(line, "#")) pal.keyword
+            else if (strStartsWith(line, ">")) pal.comment
+            else if (strStartsWith(line, "```")) pal.attr
+            else if (strStartsWith(line, "- ") || strStartsWith(line, "* ")) pal.plain
+            else pal.plain;
+        pushSpan(out, pText, pCol, pHas, line, col);
+        if (@i < n) {
+            pushSpan(out, pText, pCol, pHas, "\n", pal.plain);
+            i <- @i + 1
+        }
+    };
+    flushSpans(out, pText, pCol, pHas)
+}
+
+/// Tokenize `code` in language `rawLang` into a coalesced `List TextSpan` using `pal`.
+pub def highlightCode(rawLang: String, code: String, pal: SyntaxPalette): List TextSpan = {
+    let lang = normalizeSyntaxLang(rawLang);
+    if (strLen(code) == 0) [spanPlain("")]
+    else if (lang == "diff") highlightDiff(code, pal)
+    else if (lang == "markdown") highlightMarkdownSrc(code, pal)
+    else {
+        let isKnown = lang == "sidra" || lang == "rust" || lang == "js" || lang == "python"
+            || lang == "go" || lang == "c" || lang == "swift" || lang == "shell"
+            || lang == "json" || lang == "toml" || lang == "yaml" || lang == "sql"
+            || lang == "html" || lang == "css";
+        if (!isKnown) [spanColor(code, pal.plain)]
+        else {
+            let out: Vec TextSpan = vecNew();
+            let pText = cell "";
+            let pCol = cell pal.plain;
+            let pHas = cell false;
+            let n = strLen(code);
+            let i = cell 0;
+            let useHash = hashComments(lang);
+            let useSlash = slashComments(lang);
+            let useDash = lang == "sql";
+            while (@i < n) {
+                let b = byteAt(code, @i, n);
+                let b1 = byteAt(code, @i + 1, n);
+                // Line comments
+                if ((useSlash && b == 47 && b1 == 47) || (useHash && b == 35) || (useDash && b == 45 && b1 == 45)) {
+                    let s = @i;
+                    while (@i < n && byteAt(code, @i, n) != 10) { i <- @i + 1 };
+                    pushSpan(out, pText, pCol, pHas, strSlice(code, s, @i), pal.comment)
+                // Block comments `/* ... */`
+                } else if (useSlash && b == 47 && b1 == 42) {
+                    let s = @i;
+                    i <- @i + 2;
+                    let done = cell false;
+                    while (@i < n && !(@done)) {
+                        if (byteAt(code, @i, n) == 42 && byteAt(code, @i + 1, n) == 47) {
+                            i <- @i + 2;
+                            done <- true
+                        } else {
+                            i <- @i + 1
+                        }
+                    };
+                    pushSpan(out, pText, pCol, pHas, strSlice(code, s, @i), pal.comment)
+                // HTML comments `<!-- ... -->`
+                } else if (lang == "html" && b == 60 && b1 == 33 && byteAt(code, @i + 2, n) == 45 && byteAt(code, @i + 3, n) == 45) {
+                    let s = @i;
+                    i <- @i + 4;
+                    let done = cell false;
+                    while (@i < n && !(@done)) {
+                        if (byteAt(code, @i, n) == 45 && byteAt(code, @i + 1, n) == 45 && byteAt(code, @i + 2, n) == 62) {
+                            i <- @i + 3;
+                            done <- true
+                        } else {
+                            i <- @i + 1
+                        }
+                    };
+                    pushSpan(out, pText, pCol, pHas, strSlice(code, s, @i), pal.comment)
+                // Quoted strings ("...", '...', `...` for js/go)
+                } else if (b == 34 || b == 39 || (b == 96 && (lang == "js" || lang == "go"))) {
+                    let q = b;
+                    let s = @i;
+                    i <- @i + 1;
+                    let done = cell false;
+                    while (@i < n && !(@done)) {
+                        let cb = byteAt(code, @i, n);
+                        if (cb == 92 && @i + 1 < n) {
+                            i <- @i + 2
+                        } else if (cb == q) {
+                            i <- @i + 1;
+                            done <- true
+                        } else if (cb == 10 && q != 96) {
+                            done <- true
+                        } else {
+                            i <- @i + 1
+                        }
+                    };
+                    pushSpan(out, pText, pCol, pHas, strSlice(code, s, @i), pal.str)
+                // Attributes / decorators / preprocessor / CSS selectors (`@foo`, `#include`)
+                } else if ((b == 64 && (lang == "python" || lang == "swift" || lang == "js" || lang == "css"))
+                        || (b == 35 && lang == "c")) {
+                    let s = @i;
+                    i <- @i + 1;
+                    while (@i < n && isIdentCharB(byteAt(code, @i, n))) { i <- @i + 1 };
+                    pushSpan(out, pText, pCol, pHas, strSlice(code, s, @i), pal.attr)
+                // HTML/XML tag open/close names
+                } else if (lang == "html" && (b == 60 || b == 62)) {
+                    let s = @i;
+                    i <- @i + 1;
+                    if (b == 60 && byteAt(code, @i, n) == 47) { i <- @i + 1 };
+                    while (@i < n && (isIdentCharB(byteAt(code, @i, n)) || byteAt(code, @i, n) == 45)) { i <- @i + 1 };
+                    pushSpan(out, pText, pCol, pHas, strSlice(code, s, @i), pal.keyword)
+                // TOML section headers `[table]`
+                } else if (lang == "toml" && b == 91) {
+                    let s = @i;
+                    i <- @i + 1;
+                    while (@i < n && byteAt(code, @i, n) != 93 && byteAt(code, @i, n) != 10) { i <- @i + 1 };
+                    if (byteAt(code, @i, n) == 93) { i <- @i + 1 };
+                    pushSpan(out, pText, pCol, pHas, strSlice(code, s, @i), pal.attr)
+                // Identifiers & keywords
+                } else if (isIdentStartB(b)) {
+                    let s = @i;
+                    i <- @i + 1;
+                    while (@i < n && isIdentCharB(byteAt(code, @i, n))) { i <- @i + 1 };
+                    let w = strSlice(code, s, @i);
+                    let col = if (isKeyword(lang, w)) pal.keyword
+                        else if (isUpperB(b) && lang != "shell" && lang != "sql") pal.typ
+                        else pal.plain;
+                    pushSpan(out, pText, pCol, pHas, w, col)
+                // Numeric literals (decimal, float, hex)
+                } else if (isDigitB(b)) {
+                    let s = @i;
+                    if (b == 48 && (b1 == 120 || b1 == 88)) {
+                        i <- @i + 2;
+                        while (@i < n && (isHexDigitB(byteAt(code, @i, n)) || byteAt(code, @i, n) == 95)) { i <- @i + 1 }
+                    } else {
+                        while (@i < n && (isDigitB(byteAt(code, @i, n)) || byteAt(code, @i, n) == 46 || byteAt(code, @i, n) == 95)) { i <- @i + 1 }
+                    };
+                    pushSpan(out, pText, pCol, pHas, strSlice(code, s, @i), pal.num)
+                // Punctuation
+                } else if (b == 40 || b == 41 || b == 123 || b == 125 || b == 91 || b == 93
+                        || b == 44 || b == 59 || b == 58 || b == 46) {
+                    pushSpan(out, pText, pCol, pHas, strSlice(code, @i, @i + 1), pal.punct);
+                    i <- @i + 1
+                // Operators
+                } else if (b == 61 || b == 43 || b == 45 || b == 42 || b == 47 || b == 37
+                        || b == 33 || b == 60 || b == 62 || b == 38 || b == 124 || b == 63 || b == 94) {
+                    pushSpan(out, pText, pCol, pHas, strSlice(code, @i, @i + 1), pal.op);
+                    i <- @i + 1
+                } else {
+                    let s = @i;
+                    i <- @i + 1;
+                    let ws = cell true;
+                    while (@i < n && @ws) {
+                        let nb = byteAt(code, @i, n);
+                        if (nb == 32 || nb == 9 || nb == 10 || nb == 13) { i <- @i + 1 }
+                        else { ws <- false }
+                    };
+                    pushSpan(out, pText, pCol, pHas, strSlice(code, s, @i), pal.plain)
+                }
+            };
+            flushSpans(out, pText, pCol, pHas)
+        }
+    }
+}
+
+// ============================================================================
+// Reusable Copy Button / Copy Chip (Auto-Resetting with Timer Cleanup)
+// ============================================================================
+
+/// Compact flat copy button/chip that copies `contentFn()` and flips to `copiedLabel` for `1200ms`.
+/// Automatically clears any pending reset timer on node unmount.
+pub def copyButtonStyled(
+    contentFn: () -> String,
+    label: String,
+    copiedLabel: String,
+    fgFn: () -> Color,
+    copiedFgFn: () -> Color,
+    copiedBgFn: () -> Color,
+    hoverBgFn: () -> Color,
+    activeBgFn: () -> Color,
+    tid: String
+): View / {Build, Env} = {
+    let copied = signal(false);
+    let timerId: Cell Int = cell 0;
+    let cancelTimer = () -> {
+        let id = @timerId;
+        if (id != 0) {
+            clearTimer(id);
+            timerId <- 0
+        }
+    };
+    let chip0 = row([
+        icon(() -> if (get(copied)) iconCheck() else iconCopy())
+            |> iconSize(12.0)
+            |> ink(() -> if (get(copied)) copiedFgFn() else fgFn()),
+        text(() -> if (get(copied)) copiedLabel else label)
+            |> maxLines(1)
+            |> size(11.5)
+            |> weight(500)
+            |> ink(() -> if (get(copied)) copiedFgFn() else fgFn()),
+    ])
+        |> height(24.0)
+        |> padXY(8.0, 0.0)
+        |> gap(5.0)
+        |> alignMid
+        |> justifyMid
+        |> bg(() -> if (get(copied)) copiedBgFn() else transparent())
+        |> hoverBg(hoverBgFn)
+        |> activeBg(activeBgFn)
+        |> radius(6.0)
+        |> cursor(CursorPointer)
+        |> ariaLabel(label)
+        |> onClick(() -> {
+            copyText(contentFn());
+            cancelTimer();
+            let _ = setEq(copied, true);
+            timerId <- setTimeout(1200, () -> {
+                timerId <- 0;
+                let _ = setEq(copied, false);
+                ()
+            })
+        });
+    let chip1 = if (strLen(tid) > 0) chip0 |> testId(tid) else chip0;
+    withNode(chip1, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () -> onCleanup(cancelTimer)))
+}
+
+/// Compact flat copy button using active `Theme` tokens.
+pub def copyButton(content: String): View / {Build, Env} =
+    copyButtonStyled(
+        () -> content,
+        uiLabels().copy,
+        uiLabels().copied,
+        () -> (useTheme()).colors.inkMuted,
+        () -> (useTheme()).colors.success,
+        () -> (useTheme()).surfaces.successSoft,
+        () -> (useTheme()).colors.surfaceHover,
+        () -> (useTheme()).colors.surfaceActive,
+        "ui-copy-btn"
+    )
+
+/// Compact flat copy chip with custom labels.
+pub def copyChip(content: String, label: String, copiedLabel: String): View / {Build, Env} =
+    copyButtonStyled(
+        () -> content,
+        label,
+        copiedLabel,
+        () -> (useTheme()).colors.inkMuted,
+        () -> (useTheme()).colors.success,
+        () -> (useTheme()).surfaces.successSoft,
+        () -> (useTheme()).colors.surfaceHover,
+        () -> (useTheme()).colors.surfaceActive,
+        "ui-copy-chip"
+    )
+
+/// Dynamic-content flat copy button using active `Theme` tokens.
+pub def copyButtonDyn(contentFn: () -> String, label: String, copiedLabel: String): View / {Build, Env} =
+    copyButtonStyled(
+        contentFn,
+        label,
+        copiedLabel,
+        () -> (useTheme()).colors.inkMuted,
+        () -> (useTheme()).colors.success,
+        () -> (useTheme()).surfaces.successSoft,
+        () -> (useTheme()).colors.surfaceHover,
+        () -> (useTheme()).colors.surfaceActive,
+        "ui-copy-btn"
+    )
+
+// ============================================================================
+// Shared Flat Code Block Renderer (Used by both `codeBlock` and `markdown.sdr`)
+// ============================================================================
+
+/// Shared pure-L1-DSL code block renderer with language header, copy button, syntax colors,
+/// optional line numbers, and horizontal scrolling.
+pub def renderCodeBlockStyled(
+    lang: String,
+    title: String,
+    codeSrc: String,
+    showCopy: Bool,
+    showLineNums: Bool,
+    doHighlight: Bool,
+    maxHPx: Float,
+    bgFn: () -> Color,
+    headerBgFn: () -> Color,
+    headerLineFn: () -> Color,
+    textColorFn: () -> Color,
+    mutedColorFn: () -> Color,
+    copiedFgFn: () -> Color,
+    copiedBgFn: () -> Color,
+    hoverBgFn: () -> Color,
+    activeBgFn: () -> Color,
+    selColorFn: () -> Color,
+    lhFn: () -> Float,
+    panelTid: String,
+    copyTid: String
+): View / Build = {
+    let langTrim = strTrim(lang);
+    let headerLabel = if (strLen(title) > 0) title
+        else if (strLen(langTrim) > 0) langTrim
+        else uiLabels().code;
+    let copied = signal(false);
+    let timerId: Cell Int = cell 0;
+    let cancelTimer = () -> {
+        let id = @timerId;
+        if (id != 0) {
+            clearTimer(id);
+            timerId <- 0
+        }
+    };
+    let copyBtn = if (showCopy) {
+        let b0 = row([
+            icon(() -> if (get(copied)) iconCheck() else iconCopy())
+                |> iconSize(12.0)
+                |> ink(() -> if (get(copied)) copiedFgFn() else mutedColorFn()),
+            text(() -> if (get(copied)) uiLabels().copied else uiLabels().copy)
+                |> maxLines(1)
+                |> size(11.5)
+                |> weight(500)
+                |> ink(() -> if (get(copied)) copiedFgFn() else mutedColorFn()),
+        ])
+            |> height(24.0)
+            |> padXY(8.0, 0.0)
+            |> gap(5.0)
+            |> alignMid
+            |> justifyMid
+            |> bg(() -> if (get(copied)) copiedBgFn() else transparent())
+            |> hoverBg(hoverBgFn)
+            |> activeBg(activeBgFn)
+            |> radius(6.0)
+            |> cursor(CursorPointer)
+            |> onClick(() -> {
+                copyText(codeSrc);
+                cancelTimer();
+                let _ = setEq(copied, true);
+                timerId <- setTimeout(1200, () -> {
+                    timerId <- 0;
+                    let _ = setEq(copied, false);
+                    ()
+                })
+            });
+        let b1 = if (strLen(copyTid) > 0) b0 |> testId(copyTid) else b0;
+        withNode(b1, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () -> onCleanup(cancelTimer)))
+    } else empty();
+
+    let header = row([
+        text(headerLabel)
+            |> maxLines(1)
+            |> size(11.5)
+            |> weight(500)
+            |> mono
+            |> ink(mutedColorFn),
+        spacer(),
+        copyBtn,
+    ])
+        |> fillW
+        |> height(32.0)
+        |> padTRBL(0.0, 8.0, 0.0, 14.0)
+        |> alignMid
+        |> bg(headerBgFn)
+        |> borderTRBL(0.0, 0.0, 1.0, 0.0, headerLineFn);
+
+    let codeView0 = if (doHighlight) {
+        richText(() -> {
+            let th = useTheme();
+            let pal = SyntaxPalette { ..syntaxPaletteForTheme(th), plain: textColorFn() };
+            highlightCode(langTrim, codeSrc, pal)
+        })
+            |> mono
+            |> size(12.5)
+            |> lineHeight(lhFn)
+            |> selectable
+            |> textBlockRole(RoleCodeBlock(langTrim))
+    } else {
+        text(codeSrc)
+            |> mono
+            |> size(12.5)
+            |> lineHeight(lhFn)
+            |> selectable
+            |> textBlockRole(RoleCodeBlock(langTrim))
+            |> ink(textColorFn)
+    };
+    let codeView = withNode(codeView0, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () ->
+        bindLive(selColorFn, (nextSel: Color) -> {
+            if (nodeSelectionColor(n) != nextSel) {
+                setNodeSelectionColor(n, nextSel);
+                markNodePaintDirty(codeView0.tree, codeView0.id)
+            }
+        })
+    ));
+
+    let bodyInner = if (showLineNums) {
+        let total = syntaxLineCount(codeSrc);
+        let nums = buildList(() -> {
+            let i = cell 1;
+            while (@i <= total) {
+                let nStr = intToStr(@i);
+                emit(
+                    text(nStr)
+                        |> maxLines(1)
+                        |> mono
+                        |> tabularNums
+                        |> size(12.5)
+                        |> lineHeight(lhFn)
+                        |> ink(() -> withAlpha(mutedColorFn(), 165))
+                );
+                i <- @i + 1
+            }
+        });
+        let gutterW = maxFloat(24.0, intToFloat(strLen(intToStr(total))) * 8.0 + 12.0);
+        row([
+            col(nums) |> minWidth(gutterW) |> padTRBL(0.0, 12.0, 0.0, 0.0) |> alignStart,
+            codeView,
+        ]) |> alignStart
+    } else codeView;
+
+    let sc0 = scrollBoxX([bodyInner]) |> fillW |> padXY(15.0, 13.0);
+    let sc = if (maxHPx > 0.0) sc0 |> maxHeight(maxHPx) else sc0;
+
+    let panel0 = col([header, sc])
+        |> fillW
+        |> bg(bgFn)
+        |> radius(9.0)
+        |> clip;
+    if (strLen(panelTid) > 0) panel0 |> testId(panelTid) else panel0
+}
+
+// ============================================================================
+// Pipeable `codeBlock` Component Spec
+// ============================================================================
+
+/// Pipeable builder spec for standalone `codeBlock`.
+pub data CodeBlockSpec {
+    lang: String,
+    title: String,
+    codeSrc: String,
+    showCopy: Bool,
+    showLineNums: Bool,
+    doHighlight: Bool,
+    maxHPx: Float,
+    panelTid: String,
+    copyTid: String,
+}
+
+/// Construct a standalone syntax-highlighted flat `codeBlock`.
+pub def codeBlock(lang: String, code: String): CodeBlockSpec = CodeBlockSpec {
+    lang: lang,
+    title: "",
+    codeSrc: code,
+    showCopy: true,
+    showLineNums: false,
+    doHighlight: true,
+    maxHPx: 0.0,
+    panelTid: "ui-code-block",
+    copyTid: "code-copy",
+}
+
+pub def codeBlockTitle(t: String): CodeBlockSpec -> CodeBlockSpec = sp -> CodeBlockSpec { ..sp, title: t }
+pub def codeBlockCopyable(flag: Bool): CodeBlockSpec -> CodeBlockSpec = sp -> CodeBlockSpec { ..sp, showCopy: flag }
+pub def codeBlockLineNumbers(flag: Bool): CodeBlockSpec -> CodeBlockSpec = sp -> CodeBlockSpec { ..sp, showLineNums: flag }
+pub def codeBlockHighlight(flag: Bool): CodeBlockSpec -> CodeBlockSpec = sp -> CodeBlockSpec { ..sp, doHighlight: flag }
+pub def codeBlockMaxH(h: Float): CodeBlockSpec -> CodeBlockSpec = sp -> CodeBlockSpec { ..sp, maxHPx: maxFloat(0.0, h) }
+pub def codeBlockTestId(tid: String): CodeBlockSpec -> CodeBlockSpec = sp -> CodeBlockSpec { ..sp, panelTid: tid }
+pub def codeBlockCopyTestId(tid: String): CodeBlockSpec -> CodeBlockSpec = sp -> CodeBlockSpec { ..sp, copyTid: tid }
+
+instance IntoView CodeBlockSpec {
+    def intoView(sp: CodeBlockSpec): View / {Build, Env} =
+        renderCodeBlockStyled(
+            sp.lang,
+            sp.title,
+            sp.codeSrc,
+            sp.showCopy,
+            sp.showLineNums,
+            sp.doHighlight,
+            sp.maxHPx,
+            () -> (useTheme()).colors.surfaceAlt,
+            () -> (useTheme()).colors.surface,
+            () -> (useTheme()).surfaces.borderSubtle,
+            () -> (useTheme()).colors.ink,
+            () -> (useTheme()).colors.inkMuted,
+            () -> (useTheme()).colors.success,
+            () -> (useTheme()).surfaces.successSoft,
+            () -> (useTheme()).colors.surfaceHover,
+            () -> (useTheme()).colors.surfaceActive,
+            () -> (useTheme()).colors.selection,
+            () -> 1.54,
+            sp.panelTid,
+            sp.copyTid
+        )
+}

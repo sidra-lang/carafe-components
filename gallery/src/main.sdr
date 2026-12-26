@@ -52,6 +52,7 @@ use carafe.overlay.{
     toastController, showToastIn, toastOptions,
     PopoverSpec, popoverSpec, popover
 }
+use carafe.list.{fixedVirtualListSpec}
 use carafe.host.envHost
 use carafe_ui.{
     T, Token, ScaleCompact, ScaleTouch, FieldPlain, FieldOutlined,
@@ -59,12 +60,12 @@ use carafe_ui.{
     highContrastSignal, reducedMotionSignal, themeScaleSignal,
     isTouchScale, themeScaleForSizeClass, useTheme,
     tok,
-    IconSpec, allBuiltinIcons,
+    IconSpec, icon, iconSize, iconCarafe, allBuiltinIcons,
     iconSparkles, iconLayers, iconBell, iconSliders, iconTable, iconBarChart, iconFileText, iconLayoutGrid,
     iconSun, iconMoon, iconEye, iconMenu, iconClose, iconSearch,
     iconPlus, iconEdit, iconCopy, iconTrash, iconDownload, iconShare,
     iconFolder, iconFolderOpen, iconFile, iconFileCode, iconCheck,
-    iconCheckCircle, iconShieldCheck, iconTerminal, iconMoreHorizontal, iconChevronRight,
+    iconCheckCircle, iconShieldCheck, iconTerminal, iconMoreHorizontal, iconChevronRight, iconChevronDown,
     iconClock, iconAlertTriangle, iconFlag, iconActivity,
     intoView, primary, subtle, ghost, danger, sm, md, lg, disabledVal, loadingVal, ariaLabelOf,
     button, buttonDyn, btnIcon, iconButton, iconButtonDyn, textField, searchField, multiline, autoGrow, fieldStyle, fieldMono, fieldMinH, fieldMaxH,
@@ -72,7 +73,7 @@ use carafe_ui.{
     tabItem, segmentedTabs, disclosure, emptyState, emptySubtitle, emptyIcon,
     badge, badgeAccent, badgeSuccess, badgeDanger,
     AsyncLoading, AsyncError, AsyncEmpty, AsyncReady, asyncView,
-    checkbox, toggle, stepperInt, stepperFloat, segmented, kbd, divider,
+    checkbox, toggle, toggleOn, stepperInt, stepperFloat, segmented, kbd, divider,
     progress, progressVal, progressIndeterminate, progressIndeterminateWhen, progressMax, progressTone,
     ProgressAccent, ProgressSuccess, ProgressWarning, ProgressNeutral,
     progressRing, progressShowLabel, progressLabel,
@@ -84,6 +85,7 @@ use carafe_ui.{
     dropdownMenu, menuItemIcon, menuDangerIcon, menuDivider, menuGroupLabel, menuCheckbox, menuRadio, menuSubmenu, menuShortcut, menuWidth, menuAlign,
     contextMenuController, contextMenuTarget, contextMenu, contextMenuWidth,
     tooltip, TooltipTop, TooltipBottom, tooltipPlacement,
+    DrawerLeft, drawer, drawerWidth,
     selectOption, selectOptionDisabled, selectOptionDesc, selectContainsFold,
     select, selectPlaceholder, selectClearable, selectWidth,
     combobox, comboboxPlaceholder, comboboxSearchPlaceholder, comboboxWidth,
@@ -99,8 +101,9 @@ use carafe_ui.{
     dataTable, tableSortState, tableMultiSelect, tableHeight, tableStriped,
     treeLeaf, treeBranch, treeNodeIcon, treeView, treeSelected, treeIndent, treeRowHeight,
     commandItem, cmdGroup, cmdSubtitle, cmdKeywords, cmdShortcut, cmdIcon,
-    commandPalette, palettePlaceholder, paletteEmptyText, paletteWidth,
+    commandPalette, palettePlaceholder, paletteEmptyText, paletteWidth, paletteScopeBar,
     accordionItem, accSubtitle, accIcon, accordion, accordionSingle, accordionMultiple,
+    collapsibleSpec, collapsibleBordered,
     avatar, avatarSm, avatarMd, avatarLg, avatarGroup, avatarGroupMax, avatarGroupSize,
     tag, chip, tagAccent, tagSuccess, tagWarning, tagDanger, tagIcon, tagClosable, tagSelected, tagOnClick,
     breadcrumbItem, breadcrumbCurrent, breadcrumb, breadcrumbMaxVisible,
@@ -108,38 +111,19 @@ use carafe_ui.{
     ChartSeries, ChartItem, ScatterPoint, ScatterSeries,
     ToneBlue, ToneGreen, ToneAmber, TonePurple, ToneOrange,
     sparkline, barChart, hbarChart, lineChart, areaChart, donutChart, scatterChart,
-    markdownView
+    markdownView,
+    codeBlock, codeBlockTitle, codeBlockLineNumbers, copyChip,
+    diffView, diffFoldAfter,
+    composer, composerPlaceholder, composerHeader, composerFooterLeft, composerMinH, composerMaxH,
+    MessageListController, messageListController, msgNotifyAppended, messageListWithController
 }
 
 // ============================================================================
-// Pure-DSL Helpers (zero legacy mountView panic inside runtimeCreateDsl)
+// Pure-DSL Icon Helper (reuses carafe_ui.icon directly — zero legacy panic)
 // ============================================================================
 
-def dslIcon(spec: IconSpec, sz: Float): View / Build = {
-    let v = emptyBox() |> width(sz) |> height(sz);
-    withNode(v, (n: TreeNode) -> {
-        setNodeIcon(n, NodeIcon {
-            ..nodeIcon(n),
-            hasIcon: true,
-            path: spec.path,
-            viewBox: spec.viewBox,
-            strokeWidth: spec.strokeWidth,
-            flags: spec.flags,
-        });
-        markNodePaintDirty(v.tree, v.id)
-    })
-}
-
-def legacyView(buildFn: () -> View): View / Build = {
-    let host = emptyBox() |> fillW |> alignStretch;
-    withNode(host, (n: TreeNode) -> {
-        let _ = withBuildScope(host.tree, host.id, nodeEnsureOwner(n), () -> {
-            let _ = buildFn();
-            ()
-        });
-        ()
-    })
-}
+def dslIcon(spec: IconSpec, sz: Float): View / Build =
+    icon(spec) |> iconSize(sz)
 
 // ============================================================================
 // Sidra Syntax Highlighter (pure Sidra tokenizer -> TextSpan list)
@@ -286,7 +270,7 @@ def sectionSubtitle(s: GallerySection): String = match s {
 }
 
 def sectionIcon(s: GallerySection): IconSpec = match s {
-    SecOverview -> iconSparkles(),
+    SecOverview -> iconCarafe(),
     SecTokens -> iconSliders(),
     SecOverlays -> iconLayers(),
     SecFeedback -> iconBell(),
@@ -622,6 +606,15 @@ data GalleryState {
     iconQuery: Signal String,
     iconCat: Signal String,
     iconPx: Signal Float,
+    // Wave 1 Loom-ready demos
+    ctrlToggle: Signal Bool,
+    collOpen: Signal Bool,
+    composerDraft: Signal String,
+    composerCount: Signal Int,
+    paletteScope: Signal String,
+    msgCtrl: MessageListController Int,
+    msgItems: Signal (List (Int, String)),
+    msgNextId: Cell Int,
 }
 
 def makeGalleryState(): GalleryState = GalleryState {
@@ -687,6 +680,23 @@ def makeGalleryState(): GalleryState = GalleryState {
     iconQuery: signal(""),
     iconCat: signal("All"),
     iconPx: signal(20.0),
+    ctrlToggle: signal(true),
+    collOpen: signal(false),
+    composerDraft: signal(""),
+    composerCount: signal(0),
+    paletteScope: signal("all"),
+    msgCtrl: messageListController(),
+    msgItems: signal([
+        (1, "Worker bootstrapped pure-Sidra runtime"),
+        (2, "Migrated icon, chart, and markdown to L1 DSL"),
+        (3, "Proved 112 obligations with sidra verify"),
+        (4, "Added syntax codeBlock and unified diffView"),
+        (5, "Wired animated DrawerLeft mobile sidebar"),
+        (6, "Clamped dropdownMenu height with scrollBox"),
+        (7, "Added smooth easeOut transitions to progress"),
+        (8, "Ready for Wave 2 Loom migration"),
+    ]),
+    msgNextId: cell 9,
 }
 
 def notify(st: GalleryState, msg: String): Void = {
@@ -1131,7 +1141,7 @@ def renderMiniWorkspace(st: GalleryState, isMobile: Bool, availW: Float): View /
             emptyBox() |> width(8.0) |> height(8.0) |> radius(999.0) |> bg(tok(th -> if (th.isDark) rgba(255, 255, 255, 34) else rgba(0, 0, 0, 26))),
         ]) |> gap(5.0) |> alignMid,
         row([
-            dslIcon(iconSparkles(), if (isMobile) 14.5 else 12.5) |> ink(T.accent),
+            dslIcon(iconCarafe(), if (isMobile) 15.0 else 13.5) |> ink(T.ink),
             text("carafe") |> size(if (isMobile) 13.5 else 11.5) |> weight(600) |> ink(T.ink),
             text("/") |> size(if (isMobile) 13.5 else 11.5) |> ink(T.inkSubtle),
             text("Issues") |> size(if (isMobile) 13.5 else 11.5) |> weight(500) |> ink(T.inkMuted),
@@ -1332,7 +1342,7 @@ def renderOverview(st: GalleryState, isMobile: Bool, availW: Float, stageW: Floa
         row([
             row([
                 emptyBox() |> width(6.0) |> height(6.0) |> bg(T.success) |> radius(999.0),
-                text("Pure Sidra · WasmGC · 100 Z3 Proofs") |> maxLines(1) |> size(11.0) |> weight(500) |> ink(T.inkMuted),
+                text("Pure Sidra · WasmGC · 112 Z3 Proofs") |> maxLines(1) |> size(11.0) |> weight(500) |> ink(T.inkMuted),
             ])
                 |> height(24.0)
                 |> padXY(10.0, 0.0)
@@ -1484,7 +1494,7 @@ def renderTokens(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build
                     (if (isMobile) 82.0 else 58.0, intoView(buttonDyn(() -> if (isTouchScale(useTheme())) "Sm 34" else "Sm 26", () -> ()) |> primary |> sm)),
                     (if (isMobile) 88.0 else 64.0, intoView(buttonDyn(() -> if (isTouchScale(useTheme())) "Md 40" else "Md 30", () -> ()) |> primary |> md)),
                     (if (isMobile) 92.0 else 66.0, intoView(buttonDyn(() -> if (isTouchScale(useTheme())) "Lg 44" else "Lg 34", () -> ()) |> primary |> lg)),
-                    (if (isMobile) 42.0 else 30.0, intoView(iconButton(iconPlus(), () -> notify(st, "+")) |> subtle |> (if (isMobile) md else sm) |> ariaLabelOf("Add"))),
+                    (if (isMobile) 42.0 else 30.0, intoView(iconButton(iconPlus(), () -> notify(st, "Icon button clicked")) |> subtle |> (if (isMobile) md else sm) |> ariaLabelOf("Add"))),
                     (58.0, row([kbd("⌘"), kbd("K")]) |> gap(3.0) |> alignMid),
                     (38.0, kbd("Esc")),
                     (46.0, kbd("Enter")),
@@ -1517,6 +1527,7 @@ def renderTokens(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build
                 wrapRow([
                     (185.0, toggle("120Hz GPU cache", st.toggleA)),
                     (185.0, toggle("Auto-save snapshot", st.toggleB)),
+                    (205.0, toggleOn("Controlled toggleOn", () -> get(st.ctrlToggle), () -> st.ctrlToggle ~= (b -> !b))),
                 ], stageW, 12.0),
                 wrapRow([
                     (if (isMobile) 144.0 else 116.0, stepperInt(st.stepInt, 0, 20, 1)),
@@ -1544,6 +1555,22 @@ def renderTokens(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build
                         text("Dependencies flow strictly upward. Every geometric, calendar, roving, sort, and progress kernel is Z3-verified.")
                             |> fillW |> wrap |> size(12.0) |> lineHeight(1.5) |> ink(T.inkMuted),
                     ]) |> padXY(12.0, 8.0)
+                ),
+                intoView(
+                    collapsibleSpec(
+                        () -> get(st.collOpen),
+                        () -> st.collOpen ~= (b -> !b),
+                        isExp -> row([
+                            icon(if (isExp) iconChevronDown() else iconChevronRight()) |> iconSize(13.5) |> ink(T.inkSubtle),
+                            text("Collapsible thinking trace (3 steps)") |> growW(1.0) |> minWidth(0.0) |> maxLines(1) |> size(12.5) |> weight(500) |> ink(T.ink),
+                            text(if (isExp) "Hide" else "Show") |> maxLines(1) |> size(11.5) |> ink(T.inkSubtle),
+                        ]) |> fillW |> padXY(12.0, 10.0) |> gap(8.0) |> alignMid,
+                        () -> col([
+                            text("1. Audited legacy carafe.flex references across src/.") |> fillW |> wrap |> mono |> size(11.5) |> ink(T.inkMuted),
+                            text("2. Unified all 9 icon helpers onto carafe_ui.icon.") |> fillW |> wrap |> mono |> size(11.5) |> ink(T.inkMuted),
+                            text("3. Verified pure kernels with Z3 via sidra verify.") |> fillW |> wrap |> mono |> size(11.5) |> ink(T.inkMuted),
+                        ]) |> fillW |> padTRBL(2.0, 12.0, 12.0, 12.0) |> gap(4.0) |> alignStretch
+                    ) |> collapsibleBordered(true)
                 ),
                 wrapRow([
                     (230.0, segmented([
@@ -1897,6 +1924,38 @@ def renderForms(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build,
                 ]) |> fillW |> gap(6.0) |> alignStart,
             ]) |> fillW |> gap(14.0) |> alignStretch
         ),
+        workbenchCard(
+            st,
+            "Auto-Grow Composer",
+            "carafe_ui.composer",
+            "Single outer hairline surface with header chip slot, auto-growing multiline input, Enter to send / Shift+Enter newline, and footer action slots.",
+            "composer(draftSig, onSend)\n    |> composerHeader(() -> chip(\"src/overlay.sdr\"))\n    |> composerFooterLeft(() -> iconButton(iconPlus(), onAttach) |> ghost |> sm)\n    |> intoView",
+            isMobile,
+            col([
+                intoView(
+                    composer(st.composerDraft, () -> {
+                        let msg = peek(st.composerDraft);
+                        if (strLen(msg) > 0) {
+                            st.composerCount := peek(st.composerCount) + 1;
+                            st.composerDraft := "";
+                            notify(st, "Sent: " + msg)
+                        }
+                    })
+                        |> composerPlaceholder("Ask anything… (Enter to send, Shift+Enter newline)")
+                        |> composerHeader(() -> row([
+                            intoView(tag("src/overlay.sdr") |> tagIcon(iconFileCode())),
+                            intoView(tag("Wave 1") |> tagAccent),
+                        ]) |> gap(6.0) |> alignMid)
+                        |> composerFooterLeft(() -> row([
+                            intoView(iconButton(iconPlus(), () -> notify(st, "Attach clicked")) |> ghost |> sm |> ariaLabelOf("Attach")),
+                            text(() -> if (get(st.composerCount) > 0) intToStr(get(st.composerCount)) + " sent" else "Enter sends")
+                                |> maxLines(1) |> size(11.0) |> tabularNums |> ink(T.inkSubtle),
+                        ]) |> gap(6.0) |> alignMid)
+                        |> composerMinH(44.0)
+                        |> composerMaxH(140.0)
+                ),
+            ]) |> fillW |> gap(10.0) |> alignStretch
+        ),
     ]) |> fillW |> gap(22.0) |> alignStretch
 }
 
@@ -2040,6 +2099,44 @@ def renderDataStructure(st: GalleryState, isMobile: Bool, stageW: Float): View /
                 ]) |> fillW |> gap(6.0) |> alignStart,
             ]) |> fillW |> gap(14.0) |> alignStretch
         ),
+        workbenchCard(
+            st,
+            "MessageList (Stick-to-Bottom)",
+            "carafe_ui.message_list",
+            "Virtualized message stream with verified bottom-anchor state machine, auto-unpin on scroll up, unread badge, and floating jump pill.",
+            "let ctrl = messageListController();\nmessageListWithController(ctrl, items, it -> it.id, spec, render, true, \"stream\")",
+            isMobile,
+            col([
+                row([
+                    intoView(button("Append Message", () -> {
+                        let nid = @(st.msgNextId);
+                        st.msgNextId <- nid + 1;
+                        let cur = peek(st.msgItems);
+                        st.msgItems := listAppend(cur, [(nid, "Event #" + intToStr(nid) + " appended cleanly")]);
+                        msgNotifyAppended(st.msgCtrl, 1)
+                    }) |> subtle |> sm),
+                    spacer(),
+                    text(() -> if (get(st.msgCtrl.pinnedSig)) "Pinned to bottom" else intToStr(get(st.msgCtrl.unreadSig)) + " unread")
+                        |> maxLines(1) |> size(11.0) |> tabularNums |> ink(T.inkSubtle),
+                ]) |> fillW |> alignMid,
+                col([
+                    messageListWithController(
+                        st.msgCtrl,
+                        st.msgItems,
+                        it -> { let (id, _) = it; id },
+                        fixedVirtualListSpec(36.0),
+                        itemSig -> row([
+                            text(() -> { let (id, _) = get(itemSig); "#" + intToStr(id) })
+                                |> width(34.0) |> maxLines(1) |> mono |> tabularNums |> size(11.5) |> ink(T.inkSubtle),
+                            text(() -> { let (_, txt) = get(itemSig); txt })
+                                |> growW(1.0) |> minWidth(0.0) |> maxLines(1) |> size(12.5) |> ink(T.ink),
+                        ]) |> fillW |> height(36.0) |> padXY(12.0, 0.0) |> alignMid |> borderTRBL(0.0, 0.0, 1.0, 0.0, T.lineSubtle),
+                        true,
+                        "gallery-msg-list"
+                    ),
+                ]) |> fillW |> height(180.0) |> bg(T.surface) |> border(1.0, T.line) |> radius(T.radiusMd) |> clip,
+            ]) |> fillW |> gap(10.0) |> alignStretch
+        ),
     ]) |> fillW |> gap(22.0) |> alignStretch
 }
 
@@ -2097,14 +2194,14 @@ def renderCharts(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build
                     text("Icons growth") |> size(11.0) |> ink(T.inkSubtle),
                     row([
                         text("174") |> size(20.0) |> bold |> tabularNums |> ink(T.ink),
-                        legacyView(() -> sparkline([24.0, 38.0, 53.0, 72.0, 118.0, 174.0], TonePurple, sparkW, 28.0)) |> width(sparkW),
+                        sparkline([24.0, 38.0, 53.0, 72.0, 118.0, 174.0], TonePurple, sparkW, 28.0) |> width(sparkW),
                     ]) |> gap(12.0) |> alignMid,
                 ]) |> gap(4.0)),
                 (190.0, col([
                     text("Z3 checks") |> size(11.0) |> ink(T.inkSubtle),
                     row([
                         text("100%") |> size(20.0) |> bold |> tabularNums |> ink(T.ink),
-                        legacyView(() -> sparkline([82.0, 88.0, 94.0, 97.0, 99.0, 100.0], ToneGreen, sparkW, 28.0)) |> width(sparkW),
+                        sparkline([82.0, 88.0, 94.0, 97.0, 99.0, 100.0], ToneGreen, sparkW, 28.0) |> width(sparkW),
                     ]) |> gap(12.0) |> alignMid,
                 ]) |> gap(4.0)),
             ], stageW, 20.0)
@@ -2117,9 +2214,9 @@ def renderCharts(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build
             "barChart(labels, series, false, \"\", 190.0)\nhbarChart(items, Some(45.0), \"%\")",
             isMobile,
             col([
-                legacyView(() -> barChart(labels, compSeries, false, "", 190.0)),
+                barChart(labels, compSeries, false, "", 190.0),
                 divider(),
-                legacyView(() -> hbarChart(items, Some(45.0), "%")),
+                hbarChart(items, Some(45.0), "%"),
             ]) |> fillW |> gap(18.0) |> alignStretch
         ),
         workbenchCard(
@@ -2130,9 +2227,9 @@ def renderCharts(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build
             "lineChart(labels, series, \"\", 185.0)\nareaChart(labels, series, \"\", 185.0)",
             isMobile,
             col([
-                legacyView(() -> lineChart(labels, compSeries, "", 185.0)),
+                lineChart(labels, compSeries, "", 185.0),
                 divider(),
-                legacyView(() -> areaChart(labels, compSeries, "", 185.0)),
+                areaChart(labels, compSeries, "", 185.0),
             ]) |> fillW |> gap(18.0) |> alignStretch
         ),
         workbenchCard(
@@ -2143,9 +2240,9 @@ def renderCharts(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build
             "donutChart(items, \"Mix\", true, 200.0)\nscatterChart(scatterData, \"KB\", \" proofs\", 190.0)",
             isMobile,
             col([
-                legacyView(() -> donutChart(items, "Mix", true, 200.0)),
+                donutChart(items, "Mix", true, 200.0),
                 divider(),
-                legacyView(() -> scatterChart(scatterData, "KB", " proofs", 190.0)),
+                scatterChart(scatterData, "KB", " proofs", 190.0),
             ]) |> fillW |> gap(18.0) |> alignStretch
         ),
     ]) |> fillW |> gap(22.0) |> alignStretch
@@ -2184,9 +2281,40 @@ def renderMarkdownSection(st: GalleryState, isMobile: Bool, _stageW: Float): Vie
                     |> clip,
                 divider(),
                 col([
-                    switchView(st.mdSource, src -> legacyView(() -> markdownView(src))),
+                    switchView(st.mdSource, src -> markdownView(src)),
                 ]) |> fillW |> pad(if (isMobile) 10.0 else 14.0) |> bg(T.surface) |> border(1.0, T.lineSubtle) |> radius(6.0) |> clip,
             ]) |> fillW |> gap(12.0) |> alignStretch
+        ),
+        workbenchCard(
+            st,
+            "Syntax CodeBlock & CopyChip",
+            "carafe_ui.syntax",
+            "Shared tokenizer & flat header bar used by both standalone codeBlock and markdown.sdr.",
+            "codeBlock(\"sidra\", src) |> codeBlockTitle(\"src/overlay.sdr\") |> codeBlockLineNumbers(true) |> intoView",
+            isMobile,
+            col([
+                intoView(
+                    codeBlock("sidra", "pub verified def menuScrollMaxHeightInt(availH: Int, padY: Int, minH: Int): Int\n    requires availH >= 0 && padY >= 0 && minH >= 0\n    ensures r -> r >= minH\n= {\n    let inner = availH - padY;\n    if (inner < minH) minH else inner\n}")
+                        |> codeBlockTitle("src/overlay.sdr")
+                        |> codeBlockLineNumbers(true)
+                ),
+                row([
+                    copyChip("sidra verify --timeout 15000", "Copy verify command", "Copied command"),
+                    spacer(),
+                ]) |> fillW |> alignMid,
+            ]) |> fillW |> gap(12.0) |> alignStretch
+        ),
+        workbenchCard(
+            st,
+            "Unified DiffView",
+            "carafe_ui.diff",
+            "Verified line-number tracking, semantic add/del tinting, copy button, and smooth collapsible headers.",
+            "diffView(patchText) |> diffFoldAfter(80) |> intoView",
+            isMobile,
+            intoView(
+                diffView("diff --git a/src/overlay.sdr b/src/overlay.sdr\n--- a/src/overlay.sdr\n+++ b/src/overlay.sdr\n@@ -1140,7 +1140,8 @@\n     let basePop = popoverSpec();\n     let pSpec = PopoverSpec {\n         ..basePop,\n-        flipThreshold: 180.0,\n+        flipThreshold: estimateMenuHeight(sp.items),\n     };\n-    buildMenuPanel(sp.items, close, sp.panelTid)\n+    buildMenuPanel(sp.items, close, sp.panelTid, availH)\n")
+                    |> diffFoldAfter(40)
+            )
         ),
     ]) |> fillW |> gap(22.0) |> alignStretch
 
@@ -2354,8 +2482,8 @@ def renderSidebarBody(st: GalleryState, isMobile: Bool): View / {Build, Env} =
     col([
         row([
             row([
-                dslIcon(iconSparkles(), if (isMobile) 15.5 else 13.0) |> ink(hex(0xFFFFFF)),
-            ]) |> width(if (isMobile) 26.0 else 22.0) |> height(if (isMobile) 26.0 else 22.0) |> alignMid |> justifyMid |> bg(T.accent) |> radius(if (isMobile) 6.0 else 5.0),
+                dslIcon(iconCarafe(), if (isMobile) 16.5 else 14.5) |> ink(T.inkInverse),
+            ]) |> width(if (isMobile) 26.0 else 22.0) |> height(if (isMobile) 26.0 else 22.0) |> alignMid |> justifyMid |> bg(T.ink) |> radius(if (isMobile) 6.0 else 5.0),
             text("Carafe UI") |> size(if (isMobile) 16.0 else 13.0) |> weight(600) |> ink(T.ink),
             spacer(),
             if (isMobile)
@@ -2399,7 +2527,7 @@ def renderSidebarBody(st: GalleryState, isMobile: Bool): View / {Build, Env} =
         ]) |> growH(1.0) |> fillW,
         row([
             emptyBox() |> width(7.0) |> height(7.0) |> bg(T.success) |> radius(999.0),
-            text("100 Z3 proofs green") |> size(if (isMobile) 12.5 else 11.0) |> ink(T.inkSubtle),
+            text("112 Z3 proofs green") |> size(if (isMobile) 12.5 else 11.0) |> ink(T.inkSubtle),
         ]) |> fillW |> height(if (isMobile) 46.0 else 36.0) |> padXY(14.0, 0.0) |> gap(8.0) |> alignMid |> borderTRBL(1.0, 0.0, 0.0, 0.0, T.lineSubtle),
     ])
         |> fillH
@@ -2596,12 +2724,10 @@ def buildGallery(): View / {Build, Env} = {
         let layout = if (isMobile) {
             stack([
                 mainCol,
-                when(st.drawerOpen, () ->
-                    row([
-                        renderSidebarBody(st, true) |> width(292.0),
-                        emptyBox() |> growW(1.0) |> fillH |> bg(T.scrim) |> ariaLabel("Close menu") |> onClick(() -> st.drawerOpen := false),
-                    ]) |> fill
-                ) |> fill,
+                intoView(
+                    drawer(st.drawerOpen, DrawerLeft, () -> renderSidebarBody(st, true))
+                        |> drawerWidth(292.0)
+                ),
             ]) |> fill
         } else {
             row([
@@ -2616,6 +2742,9 @@ def buildGallery(): View / {Build, Env} = {
                 commandPalette(st.paletteOpen, buildPaletteItems(st))
                     |> palettePlaceholder("Jump to section or run command…")
                     |> paletteEmptyText("No matching commands")
+                    |> paletteScopeBar(() -> row([
+                        segmented([("All", "all"), ("Sections", "sections"), ("Actions", "actions")], st.paletteScope),
+                    ]) |> fillW)
                     |> paletteWidth(minFloat(520.0, maxFloat(280.0, (peek(vpSig)).width - 32.0)))
             ),
             themedToastHost(st.toastCtrl, None),

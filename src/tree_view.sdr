@@ -21,7 +21,7 @@ use carafe.geom.{CursorPointer, CursorNotAllowed, maxFloat}
 use carafe.color.transparent
 use carafe.reactive.Env
 use carafe.signal.{Signal, signal, get, set, peek, setEq, (:=)}
-use carafe.tree.{TreeNode, NodeIcon, setNodeIcon, setNodeFocusable, setTreeFocusedId, markNodePaintDirty}
+use carafe.tree.{TreeNode, setNodeFocusable, setTreeFocusedId}
 use carafe.view.{
     View, withNode,
     fillW, growW, width, height, minWidth, minHeight,
@@ -32,7 +32,7 @@ use carafe.view.{
 }
 use carafe.dsl.{Build, empty, emptyBox, col, row, text, when, switchView, buildList, emit}
 use carafe_ui.theme.{T, tok}
-use carafe_ui.icon.{IconSpec, iconChevronRight, iconChevronDown}
+use carafe_ui.icon.{IconSpec, icon, iconSize, iconChevronRight, iconChevronDown}
 use carafe_ui.a11y.{
     RovingVertical, RovingClamp,
     rovingController, rovingSetEnabledFn, rovingSetCount, rovingSetActive, rovingActiveIndex,
@@ -222,21 +222,6 @@ def flatRowEnabledAt(rows: List (FlatTreeRow a), idx: Int): Bool = match listNth
     None -> false,
 }
 
-def tvIconDsl(spec: IconSpec, sz: Float): View / Build = {
-    let v = emptyBox() |> width(sz) |> height(sz);
-    withNode(v, (n: TreeNode) -> {
-        setNodeIcon(n, NodeIcon {
-            ..carafe.tree.nodeIcon(n),
-            hasIcon: true,
-            path: spec.path,
-            viewBox: spec.viewBox,
-            strokeWidth: spec.strokeWidth,
-            flags: spec.flags,
-        });
-        markNodePaintDirty(v.tree, v.id)
-    })
-}
-
 // ============================================================================
 // TreeView Pipeable Builder & Rendering
 // ============================================================================
@@ -403,7 +388,7 @@ instance IntoView (TreeViewSpec a) {
                     let isActFn = () -> rovingActiveIndex(rc) == rowIdx;
                     let chevron = if (fr.rowHasChildren) {
                         let ic = if (fr.rowExpanded) iconChevronDown() else iconChevronRight();
-                        row([tvIconDsl(ic, 13.0) |> ink(T.inkMuted)])
+                        row([icon(ic) |> iconSize(13.0) |> ink(T.inkMuted)])
                             |> width(18.0)
                             |> height(18.0)
                             |> alignMid
@@ -423,7 +408,7 @@ instance IntoView (TreeViewSpec a) {
                         emptyBox() |> width(18.0) |> height(18.0)
                     };
                     let leadIcon = match fr.rowIconSpec {
-                        Some(ic) -> tvIconDsl(ic, 14.0) |> ink(if (dis) T.inkSubtle else T.inkMuted),
+                        Some(ic) -> icon(ic) |> iconSize(14.0) |> ink(if (dis) T.inkSubtle else T.inkMuted),
                         None -> empty(),
                     };
                     let r0 = row([

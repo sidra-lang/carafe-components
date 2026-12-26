@@ -1,0 +1,205 @@
+// Carafe Components Layer 6 (`carafe_ui.composer`):
+// Multi-line auto-growing Composer / PromptInput shell built on `carafe_ui.ui.textField`.
+// Single crisp outer hairline surface with `focusWithin` ring (zero nested borders, zero gradients):
+//   - Optional top header slot (quotes / pending attachment previews)
+//   - Auto-growing multiline input (`Enter` sends, `Shift+Enter` inserts newline by default)
+//   - Optional bottom-left and bottom-right action bar slots (attach, pickers, send/stop)
+//
+// Zero host FFI; zero `carafe.flex`; zero L3 / CPS promotion; zero shadows.
+
+use std.option.{Option, Some, None}
+use std.control.{(|>)}
+use carafe.geom.{CursorPointer, CursorNotAllowed, EnterKeyHint, EnterKeySend, maxFloat}
+use carafe.color.{transparent, withAlpha}
+use carafe.reactive.Env
+use carafe.signal.{Signal, get, peek}
+use carafe.tree.{TreeNode, setNodeFocusBorderColor}
+use carafe.dsl.{Build, empty, spacer, col, row}
+use carafe.view.{
+    View, FocusController, focusController, focusInputEnd,
+    fillW, growW, width, height, minWidth, minHeight, padXY, padTRBL, gap,
+    alignMid, alignStretch, justifyMid, clip,
+    bg, hoverBg, border, focusBorder, focusWithin, radius, opacity, ink, cursor, onClick, ariaLabel, testId
+}
+use carafe_ui.theme.{T, FieldPlain, useTheme, isTouchScale, tok}
+use carafe_ui.icon.{icon, iconSize, iconArrowUp}
+use carafe_ui.ui.{
+    IntoView, intoView, textField, multiline, autoGrow, fieldStyle,
+    fieldMinH, fieldMaxH, fieldSubmitOnEnter, fieldEnterKeyHint, fieldOnSubmit,
+    fieldFocus, fieldInputTestId, disabled
+}
+
+/// Pipeable builder spec for multi-line auto-growing `composer`.
+pub data ComposerSpec {
+    draftSig: Signal String,
+    placeholderFn: () -> String,
+    onSendFn: () -> Void,
+    headerOpt: Option (() -> View / {Build, Env}),
+    footerLeftOpt: Option (() -> View / {Build, Env}),
+    footerRightOpt: Option (() -> View / {Build, Env}),
+    minHPx: Float,
+    maxHPx: Float,
+    submitOnEnter: Bool,
+    enterHint: EnterKeyHint,
+    focusCtrlOpt: Option FocusController,
+    disabledFn: () -> Bool,
+    sendDisabledFn: () -> Bool,
+    sendingFn: () -> Bool,
+    tid: String,
+    inputTid: String,
+    sendTid: String,
+}
+
+/// Construct a multi-line auto-growing `composer` shell bound to `draft` with `onSend`.
+pub def composer(draft: Signal String, onSend: () -> Void): ComposerSpec = ComposerSpec {
+    draftSig: draft,
+    placeholderFn: () -> "Write a message…",
+    onSendFn: onSend,
+    headerOpt: None,
+    footerLeftOpt: None,
+    footerRightOpt: None,
+    minHPx: 42.0,
+    maxHPx: 180.0,
+    submitOnEnter: true,
+    enterHint: EnterKeySend,
+    focusCtrlOpt: None,
+    disabledFn: () -> false,
+    sendDisabledFn: () -> false,
+    sendingFn: () -> false,
+    tid: "ui-composer",
+    inputTid: "ui-composer-input",
+    sendTid: "ui-composer-send",
+}
+
+pub def composerPlaceholder(ph: String): ComposerSpec -> ComposerSpec = sp ->
+    ComposerSpec { ..sp, placeholderFn: () -> ph }
+pub def composerPlaceholderDyn(f: () -> String): ComposerSpec -> ComposerSpec = sp ->
+    ComposerSpec { ..sp, placeholderFn: f }
+pub def composerHeader(render: () -> View / {Build, Env}): ComposerSpec -> ComposerSpec = sp ->
+    ComposerSpec { ..sp, headerOpt: Some(render) }
+pub def composerFooterLeft(render: () -> View / {Build, Env}): ComposerSpec -> ComposerSpec = sp ->
+    ComposerSpec { ..sp, footerLeftOpt: Some(render) }
+pub def composerFooterRight(render: () -> View / {Build, Env}): ComposerSpec -> ComposerSpec = sp ->
+    ComposerSpec { ..sp, footerRightOpt: Some(render) }
+pub def composerMinH(h: Float): ComposerSpec -> ComposerSpec = sp ->
+    ComposerSpec { ..sp, minHPx: maxFloat(28.0, h) }
+pub def composerMaxH(h: Float): ComposerSpec -> ComposerSpec = sp ->
+    ComposerSpec { ..sp, maxHPx: maxFloat(48.0, h) }
+pub def composerSubmitOnEnter(flag: Bool): ComposerSpec -> ComposerSpec = sp ->
+    ComposerSpec { ..sp, submitOnEnter: flag }
+pub def composerEnterKeyHint(h: EnterKeyHint): ComposerSpec -> ComposerSpec = sp ->
+    ComposerSpec { ..sp, enterHint: h }
+pub def composerFocus(fc: FocusController): ComposerSpec -> ComposerSpec = sp ->
+    ComposerSpec { ..sp, focusCtrlOpt: Some(fc) }
+pub def composerDisabled(f: () -> Bool): ComposerSpec -> ComposerSpec = sp ->
+    ComposerSpec { ..sp, disabledFn: f }
+pub def composerSendDisabled(f: () -> Bool): ComposerSpec -> ComposerSpec = sp ->
+    ComposerSpec { ..sp, sendDisabledFn: f }
+pub def composerSending(f: () -> Bool): ComposerSpec -> ComposerSpec = sp ->
+    ComposerSpec { ..sp, sendingFn: f }
+pub def composerTestId(tid: String): ComposerSpec -> ComposerSpec = sp ->
+    ComposerSpec { ..sp, tid: tid }
+pub def composerInputTestId(tid: String): ComposerSpec -> ComposerSpec = sp ->
+    ComposerSpec { ..sp, inputTid: tid }
+pub def composerSendTestId(tid: String): ComposerSpec -> ComposerSpec = sp ->
+    ComposerSpec { ..sp, sendTid: tid }
+
+instance IntoView ComposerSpec {
+    def intoView(sp: ComposerSpec): View / {Build, Env} = {
+        let fc = match sp.focusCtrlOpt {
+            Some(c) -> c,
+            None -> focusController(),
+        };
+        let canSend = () ->
+            !((sp.disabledFn)())
+            && !((sp.sendingFn)())
+            && !((sp.sendDisabledFn)())
+            && strLen(peek(sp.draftSig)) > 0;
+        let canSendLive = () ->
+            !((sp.disabledFn)())
+            && !((sp.sendingFn)())
+            && !((sp.sendDisabledFn)())
+            && strLen(get(sp.draftSig)) > 0;
+        let fireSend = () -> {
+            if (canSend()) { (sp.onSendFn)() }
+        };
+
+        let headerView = match sp.headerOpt {
+            Some(render) ->
+                row([render()])
+                    |> fillW
+                    |> padTRBL(8.0, 12.0, 2.0, 12.0)
+                    |> gap(6.0)
+                    |> alignMid,
+            None -> empty(),
+        };
+
+        let tf0 = textField(sp.draftSig, (sp.placeholderFn)())
+            |> fieldStyle(FieldPlain)
+            |> multiline
+            |> autoGrow
+            |> fieldMinH(sp.minHPx)
+            |> fieldMaxH(sp.maxHPx)
+            |> fieldEnterKeyHint(sp.enterHint)
+            |> fieldInputTestId(sp.inputTid)
+            |> fieldFocus(fc)
+            |> disabled(sp.disabledFn);
+        let tf1 = if (sp.submitOnEnter) tf0 |> fieldSubmitOnEnter |> fieldOnSubmit(_ -> fireSend()) else tf0;
+
+        let defaultSendBtn = {
+            let sz = tok(th -> if (isTouchScale(th)) 34.0 else 28.0);
+            let bgTok = tok(th -> if (canSendLive()) th.colors.accent else th.colors.surfaceAlt);
+            let fgTok = tok(th -> if (canSendLive()) th.colors.accentInk else th.colors.inkSubtle);
+            row([icon(iconArrowUp()) |> iconSize(15.0) |> ink(fgTok)])
+                |> width(sz)
+                |> height(sz)
+                |> alignMid
+                |> justifyMid
+                |> bg(bgTok)
+                |> hoverBg(tok(th -> if (canSendLive()) withAlpha(th.colors.accent, 225) else th.colors.surfaceAlt))
+                |> radius(T.radiusSm)
+                |> cursor(() -> if (canSendLive()) CursorPointer else CursorNotAllowed)
+                |> opacity(() -> if ((sp.sendingFn)()) 0.65 else 1.0)
+                |> ariaLabel("Send")
+                |> onClick(fireSend)
+                |> testId(sp.sendTid)
+        };
+
+        let footerLeft = match sp.footerLeftOpt {
+            Some(render) -> row([render()]) |> gap(6.0) |> alignMid,
+            None -> empty(),
+        };
+        let footerRight = match sp.footerRightOpt {
+            Some(render) -> row([render()]) |> gap(6.0) |> alignMid,
+            None -> defaultSendBtn,
+        };
+
+        let footer = row([
+            footerLeft,
+            spacer(),
+            footerRight,
+        ])
+            |> fillW
+            |> padTRBL(2.0, 8.0, 8.0, 8.0)
+            |> gap(8.0)
+            |> alignMid;
+
+        col([
+            headerView,
+            row([intoView(tf1) |> growW(1.0) |> minWidth(0.0)])
+                |> fillW
+                |> padTRBL(4.0, 2.0, 0.0, 2.0)
+                |> onClick(() -> if (!((sp.disabledFn)())) focusInputEnd(fc)),
+            footer,
+        ])
+            |> fillW
+            |> alignStretch
+            |> bg(T.surface)
+            |> border(1.0, T.line)
+            |> focusBorder(T.focusBorder)
+            |> focusWithin
+            |> radius(T.radiusLg)
+            |> clip
+            |> testId(sp.tid)
+    }
+}

@@ -15,14 +15,14 @@ use carafe.geom.{
 }
 use carafe.color.{Color, hex, transparent, withAlpha}
 use carafe.signal.{Signal, signal, peek, (:=)}
-use carafe.flex.markNodePaintDirty
-use carafe.tree.{TreeNode, treeGetGen, nodeScreenLayoutRect}
+use carafe.tree.{TreeNode, treeGetGen, nodeScreenLayoutRect, markNodePaintDirty}
 use carafe.text.{FontSpec, FontSans, FontMono}
 use carafe.elevation.drawFloatingSurface
 use carafe.paint.{Painter, drawQuad, drawFillRect, drawLine, drawTextRun, drawIcon, iconFlagFill}
 use carafe_ui.theme.{ThemeColors, theme}
+use carafe.dsl.{Build, col, row, spacer, text, canvas, buildList, emit}
 use carafe.view.{
-    View, col, row, emptyBox, spacer, text, canvas,
+    View,
     fillW, width, height, padXY, gap, alignMid, alignStretch,
     bg, border, radius, clip, size, weight, mono, ink,
     onHover, onPointerMove, onDrag, onDragEnd, onDragCancel
@@ -389,7 +389,7 @@ def paintTooltip(
 // ============================================================================
 
 /// Compact inline flat sparkline drawn natively on Carafe's GPU DisplayList.
-pub def sparkline(values: List Float, tone: ChartTone, w: Float, h: Float): View = {
+pub def sparkline(values: List Float, tone: ChartTone, w: Float, h: Float): View / Build = {
     let n = listLen(values);
     let minV = cell 999999999.0;
     let maxV = cell (-999999999.0);
@@ -495,7 +495,7 @@ def renderCategoryChart(
     stacked: Bool,
     unit: String,
     heightPx: Float
-): View = {
+): View / Build = {
     let nCatRaw = listLen(labels);
     let nCats = if (nCatRaw > 0) nCatRaw else 1;
     let nSer = listLen(series);
@@ -758,15 +758,15 @@ def renderCategoryChart(
 }
 
 /// Native GPU vertical bar chart (grouped or stacked) with hover/tap inspection tooltip.
-pub def barChart(labels: List String, series: List ChartSeries, stacked: Bool, unit: String, heightPx: Float): View =
+pub def barChart(labels: List String, series: List ChartSeries, stacked: Bool, unit: String, heightPx: Float): View / Build =
     renderCategoryChart(0, labels, series, stacked, unit, heightPx)
 
 /// Native GPU multi-series line chart with hover/tap vertical crosshair and value tooltip.
-pub def lineChart(labels: List String, series: List ChartSeries, unit: String, heightPx: Float): View =
+pub def lineChart(labels: List String, series: List ChartSeries, unit: String, heightPx: Float): View / Build =
     renderCategoryChart(1, labels, series, false, unit, heightPx)
 
 /// Native GPU multi-series area chart (flat translucent fill bands, zero gradients) with crosshair tooltip.
-pub def areaChart(labels: List String, series: List ChartSeries, unit: String, heightPx: Float): View =
+pub def areaChart(labels: List String, series: List ChartSeries, unit: String, heightPx: Float): View / Build =
     renderCategoryChart(2, labels, series, false, unit, heightPx)
 
 // ============================================================================
@@ -774,7 +774,7 @@ pub def areaChart(labels: List String, series: List ChartSeries, unit: String, h
 // ============================================================================
 
 /// Ranked horizontal bar chart rendered with responsive native Carafe bars.
-pub def hbarChart(items: List ChartItem, maxOpt: Option Float, unit: String): View = {
+pub def hbarChart(items: List ChartItem, maxOpt: Option Float, unit: String): View / Build = {
     let autoMax = cell 0.0;
     let c1 = cell items;
     while (match @c1 { Nil -> false, _ -> true }) {
@@ -790,7 +790,7 @@ pub def hbarChart(items: List ChartItem, maxOpt: Option Float, unit: String): Vi
         Some(m) if (m > 0.0) -> m,
         _ -> maxFloat(1.0, @autoMax),
     };
-    col(() -> {
+    let rows = buildList(() -> {
         let idx = cell 0;
         let cur = cell items;
         while (match @cur { Nil -> false, _ -> true }) {
@@ -801,34 +801,34 @@ pub def hbarChart(items: List ChartItem, maxOpt: Option Float, unit: String): Vi
                     idx <- iNow + 1;
                     let pct = clampFloat(0.0, 1.0, it.ciValue / maxV);
                     let rightTxt = if (strLen(it.ciNote) > 0) it.ciNote else fmtNum(it.ciValue) + unit;
-                    let _ = col(() -> {
-                        let _ = row(() -> {
-                            let _ = text(it.ciLabel)
-                                |> size(12.5)
-                                |> weight(500)
-                                |> ink(() -> theme().ink);
-                            let _ = spacer();
-                            let _ = text(rightTxt)
-                                |> size(12.0)
-                                |> mono
-                                |> ink(() -> theme().inkMuted);
-                            ()
-                        }) |> fillW |> alignMid;
-                        let _ = canvas((p: Painter, inner: Rect) -> {
-                            let th = theme();
-                            drawQuad(p, inner, th.surfaceAlt, transparent(), edgesZero(), 4.0);
-                            let fillWpx = maxFloat(4.0, inner.w * pct);
-                            let col = chartToneColor(it.ciTone, iNow, th.isDark);
-                            drawQuad(p, rect(inner.x, inner.y, fillWpx, inner.h), col, transparent(), edgesZero(), 4.0)
-                        }) |> fillW |> height(8.0);
-                        ()
-                    }) |> fillW |> gap(4.0) |> alignStretch;
-                    ()
+                    emit(
+                        col([
+                            row([
+                                text(it.ciLabel)
+                                    |> size(12.5)
+                                    |> weight(500)
+                                    |> ink(() -> theme().ink),
+                                spacer(),
+                                text(rightTxt)
+                                    |> size(12.0)
+                                    |> mono
+                                    |> ink(() -> theme().inkMuted),
+                            ]) |> fillW |> alignMid,
+                            canvas((p: Painter, inner: Rect) -> {
+                                let th = theme();
+                                drawQuad(p, inner, th.surfaceAlt, transparent(), edgesZero(), 4.0);
+                                let fillWpx = maxFloat(4.0, inner.w * pct);
+                                let barCol = chartToneColor(it.ciTone, iNow, th.isDark);
+                                drawQuad(p, rect(inner.x, inner.y, fillWpx, inner.h), barCol, transparent(), edgesZero(), 4.0)
+                            }) |> fillW |> height(8.0),
+                        ]) |> fillW |> gap(4.0) |> alignStretch
+                    )
                 },
                 Nil -> (),
             }
         }
-    }) |> fillW |> gap(10.0) |> alignStretch
+    });
+    col(rows) |> fillW |> gap(10.0) |> alignStretch
 }
 
 // ============================================================================
@@ -836,7 +836,7 @@ pub def hbarChart(items: List ChartItem, maxOpt: Option Float, unit: String): Vi
 // ============================================================================
 
 /// Native GPU donut or pie chart (zero SVG, works identically on WebGL2, macOS Metal & iOS Metal).
-pub def donutChart(items: List ChartItem, centerLabel: String, isDonut: Bool, heightPx: Float): View = {
+pub def donutChart(items: List ChartItem, centerLabel: String, isDonut: Bool, heightPx: Float): View / Build = {
     let total = cell 0.0;
     let c1 = cell items;
     while (match @c1 { Nil -> false, _ -> true }) {
@@ -1074,7 +1074,7 @@ pub def donutChart(items: List ChartItem, centerLabel: String, isDonut: Bool, he
 // ============================================================================
 
 /// Native GPU 2D scatter chart with gridlines, labels, and nearest-point hover tooltip.
-pub def scatterChart(series: List ScatterSeries, xUnit: String, yUnit: String, heightPx: Float): View = {
+pub def scatterChart(series: List ScatterSeries, xUnit: String, yUnit: String, heightPx: Float): View / Build = {
     let minX = cell 999999999.0;
     let maxX = cell (-999999999.0);
     let minY = cell 999999999.0;

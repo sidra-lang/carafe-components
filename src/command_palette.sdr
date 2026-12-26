@@ -23,8 +23,8 @@ use carafe.reactive.Env
 use carafe.signal.{Signal, signal, get, set, peek, setEq}
 use carafe.overlay.{ModalSpec, modalSpec, modal}
 use carafe.tree.{
-    UiTree, TreeNode, NodeIcon, treeGet, nodeChildCount, nodeChildAt, nodeIsTextInput,
-    setNodeIcon, setNodeFocusable, setNodeOnKeyDown, setTreeFocusedId, markNodePaintDirty
+    UiTree, TreeNode, treeGet, nodeChildCount, nodeChildAt, nodeIsTextInput,
+    setNodeFocusable, setNodeOnKeyDown, setTreeFocusedId
 }
 use carafe.view.{
     View, focusController, focusInput, withNode,
@@ -34,9 +34,9 @@ use carafe.view.{
     size, weight, mono, maxLines, ink, cursor, ariaLabel,
     onClick, onHover, onKey, testId
 }
-use carafe.dsl.{Build, empty, emptyBox, col, row, text, when, switchView, buildList, emit}
+use carafe.dsl.{Build, empty, emptyBox, col, row, scrollBox, text, when, switchView, buildList, emit}
 use carafe_ui.theme.{T, tok}
-use carafe_ui.icon.{IconSpec, iconSearch}
+use carafe_ui.icon.{IconSpec, icon, iconSize, iconSearch}
 use carafe_ui.a11y.{
     RovingForward, RovingVertical, RovingWrap, RovingClamp,
     rovingFindEnabled, rovingHandleKey, rovingController, rovingSetEnabledFn, rovingSetCount,
@@ -154,21 +154,6 @@ def cmdFirstEnabled(items: List CommandItem): Int =
         None -> -1,
     }
 
-def cpIconDsl(spec: IconSpec, sz: Float): View / Build = {
-    let v = emptyBox() |> width(sz) |> height(sz);
-    withNode(v, (n: TreeNode) -> {
-        setNodeIcon(n, NodeIcon {
-            ..carafe.tree.nodeIcon(n),
-            hasIcon: true,
-            path: spec.path,
-            viewBox: spec.viewBox,
-            strokeWidth: spec.strokeWidth,
-            flags: spec.flags,
-        });
-        markNodePaintDirty(v.tree, v.id)
-    })
-}
-
 def wireInputKeyRecursive(t: UiTree, n: TreeNode, handler: (String, Bool, Bool) -> Bool): Void = {
     if (nodeIsTextInput(n)) {
         setNodeOnKeyDown(n, Some(handler))
@@ -191,6 +176,12 @@ def wireInputKeyRecursive(t: UiTree, n: TreeNode, handler: (String, Bool, Bool) 
 // CommandPalette Pipeable Builder & Rendering
 // ============================================================================
 
+data PaletteListKey {
+    q: String,
+    loading: Bool,
+    err: String,
+} : Eq
+
 /// Pipeable builder spec for `commandPalette`.
 pub data CommandPaletteSpec {
     openFn: () -> Bool,
@@ -204,6 +195,11 @@ pub data CommandPaletteSpec {
     panelTid: String,
     backdropTid: String,
     searchTid: String,
+    scopeBarOpt: Option (() -> View / {Build, Env}),
+    loadingFn: () -> Bool,
+    errorFn: () -> String,
+    emptyViewOpt: Option (() -> View / {Build, Env}),
+    autoFocus: Bool,
 }
 
 /// Construct a `CommandPalette` bound to `open: Signal Bool`.
@@ -227,6 +223,11 @@ pub def commandPaletteOn(
     panelTid: "ui-cmd-panel",
     backdropTid: "ui-cmd-backdrop",
     searchTid: "ui-cmd-search",
+    scopeBarOpt: None,
+    loadingFn: () -> false,
+    errorFn: () -> "",
+    emptyViewOpt: None,
+    autoFocus: true,
 }
 
 pub def palettePlaceholder(p: String): CommandPaletteSpec -> CommandPaletteSpec =
@@ -252,6 +253,26 @@ pub def paletteBackdropTestId(tid: String): CommandPaletteSpec -> CommandPalette
 
 pub def paletteSearchTestId(tid: String): CommandPaletteSpec -> CommandPaletteSpec =
     sp -> CommandPaletteSpec { ..sp, searchTid: tid }
+
+/// Attach an optional top scope filter bar slot (e.g. `All / Tasks / Topics / Commands`).
+pub def paletteScopeBar(render: () -> View / {Build, Env}): CommandPaletteSpec -> CommandPaletteSpec =
+    sp -> CommandPaletteSpec { ..sp, scopeBarOpt: Some(render) }
+
+/// Drive an async loading state row inside the palette body.
+pub def paletteLoading(f: () -> Bool): CommandPaletteSpec -> CommandPaletteSpec =
+    sp -> CommandPaletteSpec { ..sp, loadingFn: f }
+
+/// Drive an optional error state message inside the palette body.
+pub def paletteError(f: () -> String): CommandPaletteSpec -> CommandPaletteSpec =
+    sp -> CommandPaletteSpec { ..sp, errorFn: f }
+
+/// Replace the default empty-state message with a custom view slot.
+pub def paletteEmptyView(render: () -> View / {Build, Env}): CommandPaletteSpec -> CommandPaletteSpec =
+    sp -> CommandPaletteSpec { ..sp, emptyViewOpt: Some(render) }
+
+/// Control whether opening the palette auto-focuses the search input (set `false` on mobile if desired).
+pub def paletteAutoFocus(flag: Bool): CommandPaletteSpec -> CommandPaletteSpec =
+    sp -> CommandPaletteSpec { ..sp, autoFocus: flag }
 
 instance IntoView CommandPaletteSpec {
     def intoView(sp: CommandPaletteSpec): View / {Build, Env} = {
@@ -335,7 +356,7 @@ instance IntoView CommandPaletteSpec {
                 wireInputKeyRecursive(searchInput0.tree, n, handleKey)
             });
             let searchRow = row([
-                cpIconDsl(iconSearch(), 15.0) |> ink(T.inkSubtle),
+                icon(iconSearch()) |> iconSize(15.0) |> ink(T.inkSubtle),
                 searchInput |> growW(1.0) |> minWidth(0.0),
                 row([
                     text("ESC") |> size(10.5) |> mono |> weight(500) |> ink(T.inkSubtle),
@@ -354,95 +375,130 @@ instance IntoView CommandPaletteSpec {
                 |> alignMid
                 |> borderTRBL(0.0, 0.0, 1.0, 0.0, T.lineSubtle);
 
-            let listArea = switchView(querySig, q -> {
-                let filtered = filterCommandItems(sp.items, q);
-                let total = listLen(filtered);
-                rovingSetCount(rc, total);
-                rovingSetEnabledFn(rc, idx -> cmdEnabledAt(filtered, idx));
-                rovingSetActive(rc, cmdFirstEnabled(filtered));
-                match filtered {
-                    Nil -> row([
-                        text(sp.emptyText) |> size(T.fontSm) |> ink(T.inkSubtle),
-                    ]) |> fillW |> padXY(16.0, 28.0) |> alignMid |> justifyMid |> testId(sp.panelTid + "-empty"),
-                    _ -> {
-                        let entries = buildPaletteEntries(filtered);
-                        let rows = buildList(() -> {
-                            for entry in entries {
-                                match entry {
-                                    PaletteHeader(g) -> emit(
-                                        row([
-                                            text(g) |> maxLines(1) |> size(T.fontXs) |> weight(600) |> ink(T.inkSubtle),
-                                        ]) |> fillW |> padTRBL(10.0, 10.0, 4.0, 10.0) |> alignMid
-                                    ),
-                                    PaletteCommand(cmd, idx) -> {
-                                        let dis = cmd.cmdDisabled;
-                                        let isActFn = () -> rovingActiveIndex(rc) == idx;
-                                        let icView = match cmd.cmdIconSpec {
-                                            Some(ic) -> cpIconDsl(ic, 14.5) |> ink(if (dis) T.inkSubtle else T.inkMuted),
-                                            None -> empty(),
-                                        };
-                                        let scView = if (strLen(cmd.cmdShortcut) > 0) {
-                                            row([
-                                                text(cmd.cmdShortcut) |> size(11.0) |> mono |> weight(500) |> ink(T.inkSubtle),
-                                            ])
-                                                |> height(20.0)
-                                                |> padXY(6.0, 0.0)
-                                                |> alignMid
-                                                |> justifyMid
-                                                |> bg(T.surfaceSubtle)
-                                                |> border(1.0, T.line)
-                                                |> radius(4.0)
-                                        } else empty();
-                                        let r0 = row([
-                                            icView,
-                                            col([
-                                                text(cmd.cmdLabel)
-                                                    |> fillW
-                                                    |> maxLines(1)
-                                                    |> size(T.fontSm)
-                                                    |> weight(500)
-                                                    |> ink(if (dis) T.inkSubtle else T.ink),
-                                                if (strLen(cmd.cmdSubtitle) > 0)
-                                                    text(cmd.cmdSubtitle)
-                                                        |> fillW
-                                                        |> maxLines(1)
-                                                        |> size(T.fontXs)
-                                                        |> ink(T.inkSubtle)
-                                                else empty(),
-                                            ]) |> growW(1.0) |> minWidth(0.0) |> gap(1.0) |> alignStretch,
-                                            scView,
-                                        ])
-                                            |> fillW
-                                            |> minHeight(38.0)
-                                            |> padXY(10.0, 6.0)
-                                            |> gap(10.0)
-                                            |> alignMid
-                                            |> bg(tok(th ->
-                                                if (!dis && isActFn()) th.colors.surfaceHover
-                                                else transparent()
-                                            ))
-                                            |> hoverBg(tok(th -> if (dis) transparent() else th.colors.surfaceHover))
-                                            |> radius(T.radiusSm)
-                                            |> opacity(if (dis) 0.5 else 1.0)
-                                            |> cursor(if (dis) CursorNotAllowed else CursorPointer)
-                                            |> onHover(h -> if (h && !dis) rovingSetActive(rc, idx))
-                                            |> onClick(() -> runCommand(cmd))
-                                            |> ariaLabel(cmd.cmdLabel)
-                                            |> ariaRole("option")
-                                            |> ariaSelected(isActFn);
-                                        let r1 = if (strLen(cmd.cmdTid) > 0) r0 |> testId(cmd.cmdTid)
-                                            else r0 |> testId(sp.panelTid + "-cmd-" + cmd.cmdId);
-                                        emit(r1)
-                                    },
-                                }
-                            }
-                        });
-                        col(rows) |> fillW |> maxHeight(sp.maxListH) |> pad(6.0) |> gap(2.0) |> alignStretch
-                    },
-                }
-            }) |> fillW;
+            let scopeRow = match sp.scopeBarOpt {
+                Some(render) ->
+                    row([render()])
+                        |> fillW
+                        |> padXY(12.0, 8.0)
+                        |> gap(6.0)
+                        |> alignMid
+                        |> borderTRBL(0.0, 0.0, 1.0, 0.0, T.lineSubtle)
+                        |> testId(sp.panelTid + "-scopes"),
+                None -> empty(),
+            };
 
-            let root = col([searchRow, listArea])
+            let listArea = switchView(
+                () -> PaletteListKey { q: get(querySig), loading: (sp.loadingFn)(), err: (sp.errorFn)() },
+                stKey -> {
+                    let q = stKey.q;
+                    let isLoading = stKey.loading;
+                    let errMsg = stKey.err;
+                    if (isLoading) {
+                        row([
+                            text("Searching…") |> size(T.fontSm) |> ink(T.inkSubtle),
+                        ]) |> fillW |> padXY(16.0, 28.0) |> alignMid |> justifyMid |> testId(sp.panelTid + "-loading")
+                    } else if (strLen(errMsg) > 0) {
+                        row([
+                            text(errMsg) |> size(T.fontSm) |> ink(T.danger),
+                        ]) |> fillW |> padXY(16.0, 24.0) |> alignMid |> justifyMid |> testId(sp.panelTid + "-error")
+                    } else {
+                        let filtered = filterCommandItems(sp.items, q);
+                        let total = listLen(filtered);
+                        rovingSetCount(rc, total);
+                        rovingSetEnabledFn(rc, idx -> cmdEnabledAt(filtered, idx));
+                        rovingSetActive(rc, cmdFirstEnabled(filtered));
+                        match filtered {
+                            Nil -> match sp.emptyViewOpt {
+                                Some(renderEmpty) ->
+                                    row([renderEmpty()]) |> fillW |> padXY(16.0, 24.0) |> alignMid |> justifyMid |> testId(sp.panelTid + "-empty"),
+                                None ->
+                                    row([
+                                        text(sp.emptyText) |> size(T.fontSm) |> ink(T.inkSubtle),
+                                    ]) |> fillW |> padXY(16.0, 28.0) |> alignMid |> justifyMid |> testId(sp.panelTid + "-empty"),
+                            },
+                            _ -> {
+                                let entries = buildPaletteEntries(filtered);
+                                let rows = buildList(() -> {
+                                    for entry in entries {
+                                        match entry {
+                                            PaletteHeader(g) -> emit(
+                                                row([
+                                                    text(g) |> maxLines(1) |> size(T.fontXs) |> weight(600) |> ink(T.inkSubtle),
+                                                ]) |> fillW |> padTRBL(10.0, 10.0, 4.0, 10.0) |> alignMid
+                                            ),
+                                            PaletteCommand(cmd, idx) -> {
+                                                let dis = cmd.cmdDisabled;
+                                                let isActFn = () -> rovingActiveIndex(rc) == idx;
+                                                let icView = match cmd.cmdIconSpec {
+                                                    Some(ic) -> icon(ic) |> iconSize(14.5) |> ink(if (dis) T.inkSubtle else T.inkMuted),
+                                                    None -> empty(),
+                                                };
+                                                let scView = if (strLen(cmd.cmdShortcut) > 0) {
+                                                    row([
+                                                        text(cmd.cmdShortcut) |> size(11.0) |> mono |> weight(500) |> ink(T.inkSubtle),
+                                                    ])
+                                                        |> height(20.0)
+                                                        |> padXY(6.0, 0.0)
+                                                        |> alignMid
+                                                        |> justifyMid
+                                                        |> bg(T.surfaceSubtle)
+                                                        |> border(1.0, T.line)
+                                                        |> radius(4.0)
+                                                } else empty();
+                                                let r0 = row([
+                                                    icView,
+                                                    col([
+                                                        text(cmd.cmdLabel)
+                                                            |> fillW
+                                                            |> maxLines(1)
+                                                            |> size(T.fontSm)
+                                                            |> weight(500)
+                                                            |> ink(if (dis) T.inkSubtle else T.ink),
+                                                        if (strLen(cmd.cmdSubtitle) > 0)
+                                                            text(cmd.cmdSubtitle)
+                                                                |> fillW
+                                                                |> maxLines(1)
+                                                                |> size(T.fontXs)
+                                                                |> ink(T.inkSubtle)
+                                                        else empty(),
+                                                    ]) |> growW(1.0) |> minWidth(0.0) |> gap(1.0) |> alignStretch,
+                                                    scView,
+                                                ])
+                                                    |> fillW
+                                                    |> minHeight(38.0)
+                                                    |> padXY(10.0, 6.0)
+                                                    |> gap(10.0)
+                                                    |> alignMid
+                                                    |> bg(tok(th ->
+                                                        if (!dis && isActFn()) th.colors.surfaceHover
+                                                        else transparent()
+                                                    ))
+                                                    |> hoverBg(tok(th -> if (dis) transparent() else th.colors.surfaceHover))
+                                                    |> radius(T.radiusSm)
+                                                    |> opacity(if (dis) 0.5 else 1.0)
+                                                    |> cursor(if (dis) CursorNotAllowed else CursorPointer)
+                                                    |> onHover(h -> if (h && !dis) rovingSetActive(rc, idx))
+                                                    |> onClick(() -> runCommand(cmd))
+                                                    |> ariaLabel(cmd.cmdLabel)
+                                                    |> ariaRole("option")
+                                                    |> ariaSelected(isActFn);
+                                                let r1 = if (strLen(cmd.cmdTid) > 0) r0 |> testId(cmd.cmdTid)
+                                                    else r0 |> testId(sp.panelTid + "-cmd-" + cmd.cmdId);
+                                                emit(r1)
+                                            },
+                                        }
+                                    }
+                                });
+                                scrollBox([
+                                    col(rows) |> fillW |> pad(6.0) |> gap(2.0) |> alignStretch,
+                                ]) |> fillW |> maxHeight(sp.maxListH)
+                            },
+                        }
+                    }
+                }
+            ) |> fillW;
+
+            let root = col([searchRow, scopeRow, listArea])
                 |> fillW
                 |> alignStretch
                 |> onKey(handleKey)
@@ -452,7 +508,7 @@ instance IntoView CommandPaletteSpec {
                 setNodeFocusable(n, true);
                 setTreeFocusedId(root.tree, root.id)
             });
-            focusInput(fc);
+            if (sp.autoFocus) { focusInput(fc) };
             focusedRoot
         })
     }

@@ -23,14 +23,19 @@ use carafe.text.{
     spanPlain, spanBold, spanItalic, spanBoldItalic, spanStrike, spanCode, spanLink
 }
 use carafe.paint.{Painter, drawLine}
-use carafe.flex.{
+use carafe.hit.{escapeHtmlText, escapeHtmlBr}
+use carafe.tree.{
     TreeNode, TextBlockRole, RolePlain, RoleParagraph, RoleHeading, RoleListItem, RoleQuote,
     RoleCalloutTitle, RoleCodeBlock, RoleTableCell,
-    escapeHtmlText, escapeHtmlBr, markNodeLayoutDirty, markNodePaintDirty
+    treeMeasurer,
+    nodeEnsureOwner, nodeFont, nodeLineHeightRatio, nodeAutospace, nodeSelectionColor,
+    setNodeFont, setNodeLineHeightRatio, setNodeAutospace, setNodeTextColor, setNodeSelectionColor,
+    setNodeWrapCacheValid, setNodeIntrinsicValid,
+    markNodeLayoutDirty, markNodePaintDirty
 }
-use carafe.async.{copyText, setTimeout}
+use carafe.dsl.{Build, empty, emptyBox, col, row, scrollBoxX, text, richText, buildList, emit}
 use carafe.view.{
-    View, withNode, activeTextMeasurer, col, row, emptyBox, spacer, scrollBoxX, text, richText,
+    View, withNode, withBuildScope,
     fillW, width, height, maxWidth, padXY, padTRBL, gap,
     alignStart, alignMid, alignStretch, justifyStart, justifyMid, justifyEnd, clip,
     bg, hoverBg, activeBg, border, borderTRBL, radius,
@@ -39,9 +44,10 @@ use carafe.view.{
 }
 use carafe.reactive.{Env, readEnvInFrame}
 use carafe_ui.theme.{Theme, ThemeColors, themeEnvKey, theme, useTheme}
+use carafe_ui.syntax.renderCodeBlockStyled
 use carafe.locale.uiLabels
 
-def mdSelectableText(src: String): View = {
+def mdSelectableText(src: String): View / Build = {
     let v = text(src) |> size(13.5) |> wrap |> selectable;
     withNode(v, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () -> bindLive(() -> theme(), (th: ThemeColors) -> {
         setNodeTextColor(n, th.ink);
@@ -663,7 +669,7 @@ def mdRichText(
     fontWeight: Int,
     role: TextBlockRole,
     tabular: Bool
-): View =
+): View / Build =
     applyMdRichStyle(richText(spans), styleFn, linkClick, inlineCodeFg, muted, fontSize, fontWeight, role, tabular)
 
 def mdRichTextLive(
@@ -676,7 +682,7 @@ def mdRichTextLive(
     fontWeight: Int,
     role: TextBlockRole,
     tabular: Bool
-): View =
+): View / Build =
     applyMdRichStyle(richText(spansFn), styleFn, linkClick, inlineCodeFg, muted, fontSize, fontWeight, role, tabular)
 
 def mdInlinesBlockEx(
@@ -688,7 +694,7 @@ def mdInlinesBlockEx(
     fontWeight: Int,
     role: TextBlockRole,
     tabular: Bool
-): Void = match inlines {
+): View / Build = match inlines {
     Cons(Text(txt), Nil) -> {
         let initS = styleFn();
         let initFam = if (tabular) fontFamilyWithTabular(initS.fontFamily) else initS.fontFamily;
@@ -700,7 +706,7 @@ def mdInlinesBlockEx(
             |> fontFamily(initFam)
             |> autospace(initS.autospace)
             |> textBlockRole(role);
-        let _ = withNode(tv, (n: TreeNode) -> {
+        withNode(tv, (n: TreeNode) -> {
             setNodeLineHeightRatio(n, initLh);
             setNodeTextColor(n, if (muted) initS.mutedColor else initS.textColor);
             withOwner(nodeEnsureOwner(n), () -> bindLive(styleFn, (s: MdStyle) -> {
@@ -726,8 +732,7 @@ def mdInlinesBlockEx(
                     markNodeLayoutDirty(tv.tree, tv.id)
                 }
             }))
-        });
-        ()
+        })
     },
     _ -> {
         let useLive = match hooks.resolveLink {
@@ -735,17 +740,15 @@ def mdInlinesBlockEx(
             None -> false,
         };
         if (useLive) {
-            let _ = mdRichTextLive(
+            mdRichTextLive(
                 () -> inlinesToSpansWithHooks(inlines, hooks),
                 styleFn, hooks.onLinkClick, hooks.inlineCodeFg, muted, fontSize, fontWeight, role, tabular
-            );
-            ()
+            )
         } else {
-            let _ = mdRichText(
+            mdRichText(
                 inlinesToSpansWithHooks(inlines, hooks),
                 styleFn, hooks.onLinkClick, hooks.inlineCodeFg, muted, fontSize, fontWeight, role, tabular
-            );
-            ()
+            )
         }
     },
 }
@@ -758,71 +761,37 @@ def mdInlinesBlock(
     fontSize: Float,
     fontWeight: Int,
     role: TextBlockRole
-): Void =
+): View / Build =
     mdInlinesBlockEx(inlines, styleFn, hooks, muted, fontSize, fontWeight, role, false)
 
-/// Flat code block with language header strip, one-click Copy button, and horizontally scrollable selectable body.
-pub def renderCodeBlock(lang: String, codeSrc: String, styleFn: () -> MdStyle): View = {
-    let copied = signal(false);
-    let langTrim = strTrim(lang);
-    col(() -> {
-        let _ = row(() -> {
-            let _ = text(() -> if (strLen(langTrim) > 0) langTrim else uiLabels().code) |> size(11.5) |> weight(500) |> mono |> ink(() -> styleFn().mutedColor);
-            let _ = spacer();
-            let _ = row(() -> {
-                let _ = text(() -> if (get(copied)) uiLabels().copied else uiLabels().copy)
-                    |> size(11.5)
-                    |> weight(500)
-                    |> ink(() -> if (get(copied)) styleFn().copiedFg else styleFn().mutedColor);
-                ()
-            })
-                |> height(24.0)
-                |> padXY(9.0, 0.0)
-                |> alignMid
-                |> bg(() -> if (get(copied)) styleFn().copiedBg else transparent())
-                |> hoverBg(() -> styleFn().hoverBg)
-                |> activeBg(() -> styleFn().activeBg)
-                |> radius(6.0)
-                |> onClick(() -> {
-                    copyText(codeSrc);
-                    copied := true;
-                    let _ = setTimeout(1200, () -> copied := false);
-                    ()
-                })
-                |> testId("code-copy");
-            ()
-        })
-            |> fillW
-            |> height(32.0)
-            |> padTRBL(0.0, 8.0, 0.0, 14.0)
-            |> alignMid
-            |> bg(() -> styleFn().codeHeaderBg)
-            |> borderTRBL(0.0, 0.0, 1.0, 0.0, () -> styleFn().codeHeaderLine);
+/// Flat code block with language header strip, syntax highlighting, one-click Copy button,
+/// and horizontally scrollable selectable body (shared with `carafe_ui.syntax.codeBlock`).
+pub def renderCodeBlock(lang: String, codeSrc: String, styleFn: () -> MdStyle): View / Build =
+    renderCodeBlockStyled(
+        lang,
+        "",
+        codeSrc,
+        true,
+        false,
+        true,
+        0.0,
+        () -> styleFn().codeBg,
+        () -> styleFn().codeHeaderBg,
+        () -> styleFn().codeHeaderLine,
+        () -> styleFn().textColor,
+        () -> styleFn().mutedColor,
+        () -> styleFn().copiedFg,
+        () -> styleFn().copiedBg,
+        () -> styleFn().hoverBg,
+        () -> styleFn().activeBg,
+        () -> styleFn().selectionColor,
+        () -> styleFn().lineHeight,
+        "md-code",
+        "code-copy"
+    )
 
-        let _ = scrollBoxX(() -> {
-            let tv = text(codeSrc) |> mono |> size(12.5) |> lineHeight(() -> styleFn().lineHeight) |> selectable |> textBlockRole(RoleCodeBlock(langTrim)) |> ink(() -> styleFn().textColor);
-            let _ = withNode(tv, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () -> bindLive(() -> theme(), (_: ThemeColors) -> {
-                let nextSel = styleFn().selectionColor;
-                if (nodeSelectionColor(n) != nextSel) {
-                    setNodeSelectionColor(n, nextSel);
-                    markNodePaintDirty(tv.tree, tv.id)
-                }
-            })));
-            ()
-        }) |> fillW |> padXY(15.0, 13.0);
-        ()
-    })
-        |> fillW
-        |> bg(() -> styleFn().codeBg)
-        |> radius(9.0)
-        |> clip
-        |> testId("md-code")
-}
-
-def defaultFlatCodeBlock(lang: String, codeSrc: String, styleFn: () -> MdStyle): Void = {
-    let _ = renderCodeBlock(lang, codeSrc, styleFn);
-    ()
-}
+def defaultFlatCodeBlock(lang: String, codeSrc: String, styleFn: () -> MdStyle): View / Build =
+    renderCodeBlock(lang, codeSrc, styleFn)
 
 def measureMdSpanForTable(
     m: TextMeasurer,
@@ -986,13 +955,13 @@ def renderMdTable(
     rows: List (List (List Inline)),
     styleFn: () -> MdStyle,
     hooks: MdHooks
-): Void = {
+): View / Build = {
     let colCount = listLen(headers);
-    if (colCount <= 0) ()
+    if (colCount <= 0) empty()
     else {
         let s = styleFn();
         let ts = s.tableStyle;
-        let measurer = activeTextMeasurer();
+        let measurer = treeMeasurer(Build.tree());
         let tabFam = if (ts.tabularNums) fontFamilyWithTabular(s.fontFamily) else s.fontFamily;
         let hdrFont = FontSpec { family: tabFam, size: ts.headerSize, weight: ts.headerWeight };
         let cellFont = FontSpec { family: tabFam, size: ts.cellSize, weight: 400 };
@@ -1077,88 +1046,83 @@ def renderMdTable(
             wIdx <- @wIdx + 1
         };
         let frameMaxW = if (@totalW > 120.0) @totalW + 2.0 else 122.0;
-        let _ = col(() -> {
-            let _ = scrollBoxX(() -> {
-                let _ = col(() -> {
-                    // Header row (minimalist flat horizontal hairline only)
-                    let _ = row(() -> {
-                        let hc = cell headers;
-                        let idx = cell 0;
-                        while (@idx < colCount) {
-                            let cIdx = @idx;
-                            let colW = arrayGet(colWidths, cIdx);
-                            let hInlines = match @hc {
-                                Cons(h, hr) -> { hc <- hr; h },
-                                Nil -> Nil,
-                            };
-                            let al = arrayGet(colAligns, cIdx);
-                            idx <- cIdx + 1;
-                            let cellRole = RoleTableCell { isHeader: true, rowIdx: 0, colIdx: cIdx };
-                            let cellV = row(() -> {
-                                mdInlinesBlockEx(hInlines, styleFn, hooks, true, ts.headerSize, ts.headerWeight, cellRole, ts.tabularNums)
-                            })
-                                |> width(colW)
-                                |> padTRBL(10.0, ts.cellPadX, 10.0, ts.cellPadX)
-                                |> alignMid;
-                            let _ = applyCellAlign(cellV, al);
-                            ()
-                        }
-                    })
-                        |> borderTRBL(0.0, 0.0, 1.0, 0.0, () -> styleFn().tableBorder)
-                        |> alignStretch;
-
-                    // Body rows
-                    let rc = cell rows;
-                    let rIdx = cell 0;
-                    let totalRows = listLen(rows);
-                    while (match @rc { Nil -> false, _ -> true }) {
-                        match @rc {
-                            Cons(rCells, rr) -> {
-                                rc <- rr;
-                                let rowNum = @rIdx;
-                                let isLast = rowNum + 1 == totalRows;
-                                rIdx <- rowNum + 1;
-                                let _ = row(() -> {
-                                    let cc = cell rCells;
-                                    let idx = cell 0;
-                                    while (@idx < colCount) {
-                                        let cIdx = @idx;
-                                        let colW = arrayGet(colWidths, cIdx);
-                                        let cellInlines = match @cc {
-                                            Cons(cIn, cRest) -> { cc <- cRest; cIn },
-                                            Nil -> Nil,
-                                        };
-                                        let al = arrayGet(colAligns, cIdx);
-                                        idx <- cIdx + 1;
-                                        let cellRole = RoleTableCell { isHeader: false, rowIdx: rowNum + 1, colIdx: cIdx };
-                                        let cellV = row(() -> {
-                                            mdInlinesBlockEx(cellInlines, styleFn, hooks, false, ts.cellSize, 400, cellRole, ts.tabularNums)
-                                        })
-                                            |> width(colW)
-                                            |> padTRBL(9.5, ts.cellPadX, 9.5, ts.cellPadX)
-                                            |> alignStart;
-                                        let _ = applyCellAlign(cellV, al);
-                                        ()
-                                    }
-                                })
-                                    |> borderTRBL(0.0, 0.0, if (isLast) 0.0 else 1.0, 0.0, () -> styleFn().tableRowBorder)
-                                    |> alignStretch;
-                                ()
-                            },
-                            Nil -> (),
-                        }
-                    }
-                })
-                    |> alignStretch;
-                ()
-            }) |> fillW;
-            ()
-        })
+        let headerCells = buildList(() -> {
+            let hc = cell headers;
+            let idx = cell 0;
+            while (@idx < colCount) {
+                let cIdx = @idx;
+                let colW = arrayGet(colWidths, cIdx);
+                let hInlines = match @hc {
+                    Cons(h, hr) -> { hc <- hr; h },
+                    Nil -> Nil,
+                };
+                let al = arrayGet(colAligns, cIdx);
+                idx <- cIdx + 1;
+                let cellRole = RoleTableCell { isHeader: true, rowIdx: 0, colIdx: cIdx };
+                let cellV = row([
+                    mdInlinesBlockEx(hInlines, styleFn, hooks, true, ts.headerSize, ts.headerWeight, cellRole, ts.tabularNums),
+                ])
+                    |> width(colW)
+                    |> padTRBL(10.0, ts.cellPadX, 10.0, ts.cellPadX)
+                    |> alignMid;
+                emit(applyCellAlign(cellV, al))
+            }
+        });
+        let headerRow = row(headerCells)
+            |> borderTRBL(0.0, 0.0, 1.0, 0.0, () -> styleFn().tableBorder)
+            |> alignStretch;
+        let totalRows = listLen(rows);
+        let bodyRows = buildList(() -> {
+            let rc = cell rows;
+            let rIdx = cell 0;
+            while (match @rc { Nil -> false, _ -> true }) {
+                match @rc {
+                    Cons(rCells, rr) -> {
+                        rc <- rr;
+                        let rowNum = @rIdx;
+                        let isLast = rowNum + 1 == totalRows;
+                        rIdx <- rowNum + 1;
+                        let cells = buildList(() -> {
+                            let cc = cell rCells;
+                            let idx = cell 0;
+                            while (@idx < colCount) {
+                                let cIdx = @idx;
+                                let colW = arrayGet(colWidths, cIdx);
+                                let cellInlines = match @cc {
+                                    Cons(cIn, cRest) -> { cc <- cRest; cIn },
+                                    Nil -> Nil,
+                                };
+                                let al = arrayGet(colAligns, cIdx);
+                                idx <- cIdx + 1;
+                                let cellRole = RoleTableCell { isHeader: false, rowIdx: rowNum + 1, colIdx: cIdx };
+                                let cellV = row([
+                                    mdInlinesBlockEx(cellInlines, styleFn, hooks, false, ts.cellSize, 400, cellRole, ts.tabularNums),
+                                ])
+                                    |> width(colW)
+                                    |> padTRBL(9.5, ts.cellPadX, 9.5, ts.cellPadX)
+                                    |> alignStart;
+                                emit(applyCellAlign(cellV, al))
+                            }
+                        });
+                        emit(
+                            row(cells)
+                                |> borderTRBL(0.0, 0.0, if (isLast) 0.0 else 1.0, 0.0, () -> styleFn().tableRowBorder)
+                                |> alignStretch
+                        )
+                    },
+                    Nil -> (),
+                }
+            }
+        });
+        col([
+            scrollBoxX([
+                col(Cons(headerRow, bodyRows)) |> alignStretch,
+            ]) |> fillW,
+        ])
             |> fillW
             |> maxWidth(frameMaxW)
             |> alignStretch
-            |> testId("md-table");
-        ()
+            |> testId("md-table")
     }
 }
 
@@ -1186,7 +1150,7 @@ def renderMdList(
     styleFn: () -> MdStyle,
     hooks: MdHooks,
     inQuote: Bool
-): Void = {
+): View / Build = {
     let totalItems = listLen(items);
     let maxNum = startNum + (if (totalItems > 0) totalItems - 1 else 0);
     let orderedMarkerW = if (maxNum >= 100) 34.0 else if (maxNum >= 10) 27.0 else 22.0;
@@ -1198,7 +1162,7 @@ def renderMdList(
     let bulletTopPad = maxFloat(1.0, firstLineMid - 2.25);
     let checkTopPad = maxFloat(1.0, firstLineMid - 6.5);
     let listTag = if (ordered) "md-ol" else "md-ul";
-    let _ = col(() -> {
+    let itemRows = buildList(() -> {
         let cur = cell items;
         let idx = cell 0;
         while (match @cur { Nil -> false, _ -> true }) {
@@ -1208,116 +1172,99 @@ def renderMdList(
                     let itemNum = startNum + @idx;
                     idx <- @idx + 1;
                     let isCheckedTask = match it.checked { Some(true) -> true, _ -> false };
-                    let _ = row(() -> {
-                        // Left marker column (fixed width for razor-sharp hanging indent across wrapped lines)
-                        match it.checked {
-                            Some(checked) -> {
-                                let _ = row(() -> {
-                                    if (checked) {
-                                        let checkFgCell = cell transparent();
-                                        effect(() -> { checkFgCell <- styleFn().checkFg });
-                                        let _ = emptyBox()
-                                            |> width(13.0)
-                                            |> height(13.0)
-                                            |> radius(3.5)
-                                            |> bg(() -> styleFn().checkBg)
-                                            |> onPaintCacheable((p: Painter, r: Rect) -> {
-                                                let c = @checkFgCell;
-                                                drawLine(p, r.x + 3.0, r.y + 6.7, r.x + 5.6, r.y + 9.4, 1.6, c);
-                                                drawLine(p, r.x + 5.6, r.y + 9.4, r.x + 10.2, r.y + 3.8, 1.6, c)
-                                            });
-                                        ()
-                                    } else {
-                                        let _ = emptyBox()
-                                            |> width(13.0)
-                                            |> height(13.0)
-                                            |> radius(3.5)
-                                            |> bg(transparent())
-                                            |> border(1.25, () -> styleFn().markerColor);
-                                        ()
-                                    }
-                                })
-                                    |> width(22.0)
-                                    |> padTRBL(checkTopPad, 6.0, 0.0, 0.0)
-                                    |> alignStart
-                                    |> testId(if (checked) "md-task-checked" else "md-task-unchecked");
-                                ()
-                            },
-                            None -> if (ordered) {
-                                let _ = row(() -> {
-                                    let _ = text(intToStr(itemNum) + ".")
-                                        |> size(bodySz - 0.5)
-                                        |> lineHeight(() -> styleFn().lineHeight)
-                                        |> weight(500)
-                                        |> fontFamily(fontFamilyWithTabular(st.fontFamily))
-                                        |> ink(() -> styleFn().markerColor);
-                                    ()
-                                })
-                                    |> width(orderedMarkerW)
-                                    |> padTRBL(0.4, 6.0, 0.0, 0.0)
-                                    |> justifyEnd
-                                    |> alignStart
-                                    |> testId("md-ol-marker");
-                                ()
+                    let markerView = match it.checked {
+                        Some(checked) -> {
+                            let innerMark = if (checked) {
+                                let checkFgCell = cell transparent();
+                                effect(() -> { checkFgCell <- styleFn().checkFg });
+                                emptyBox()
+                                    |> width(13.0)
+                                    |> height(13.0)
+                                    |> radius(3.5)
+                                    |> bg(() -> styleFn().checkBg)
+                                    |> onPaintCacheable((p: Painter, r: Rect) -> {
+                                        let c = @checkFgCell;
+                                        drawLine(p, r.x + 3.0, r.y + 6.7, r.x + 5.6, r.y + 9.4, 1.6, c);
+                                        drawLine(p, r.x + 5.6, r.y + 9.4, r.x + 10.2, r.y + 3.8, 1.6, c)
+                                    })
                             } else {
-                                let _ = row(() -> {
-                                    if (depth == 0) {
-                                        let _ = emptyBox()
-                                            |> width(4.5)
-                                            |> height(4.5)
-                                            |> radius(2.25)
-                                            |> bg(() -> styleFn().markerColor);
-                                        ()
-                                    } else if (depth == 1) {
-                                        let _ = emptyBox()
-                                            |> width(4.5)
-                                            |> height(4.5)
-                                            |> radius(2.25)
-                                            |> bg(transparent())
-                                            |> border(1.2, () -> styleFn().markerColor);
-                                        ()
-                                    } else {
-                                        let _ = emptyBox()
-                                            |> width(4.0)
-                                            |> height(4.0)
-                                            |> radius(1.0)
-                                            |> bg(() -> styleFn().markerColor);
-                                        ()
-                                    }
-                                })
-                                    |> width(18.0)
-                                    |> padTRBL(bulletTopPad, 0.0, 0.0, 4.0)
-                                    |> alignStart
-                                    |> testId("md-bullet");
-                                ()
-                            },
-                        };
-
-                        // Right content column (`fillW` = `SizeGrow(1.0)` width, `SizeFit` height -> wraps cleanly)
-                        let itemRole = RoleListItem { ordered: ordered, itemNum: itemNum, depth: depth, checked: it.checked };
-                        let _ = col(() -> {
-                            renderMdBlockList(it.blocks, styleFn, hooks, depth + 1, inQuote || isCheckedTask, Some(itemRole), 0)
-                        })
-                            |> fillW
-                            |> gap(styleFn().margins.listBlockGap)
-                            |> alignStretch;
-                        ()
-                    })
+                                emptyBox()
+                                    |> width(13.0)
+                                    |> height(13.0)
+                                    |> radius(3.5)
+                                    |> bg(transparent())
+                                    |> border(1.25, () -> styleFn().markerColor)
+                            };
+                            row([innerMark])
+                                |> width(22.0)
+                                |> padTRBL(checkTopPad, 6.0, 0.0, 0.0)
+                                |> alignStart
+                                |> testId(if (checked) "md-task-checked" else "md-task-unchecked")
+                        },
+                        None -> if (ordered) {
+                            row([
+                                text(intToStr(itemNum) + ".")
+                                    |> size(bodySz - 0.5)
+                                    |> lineHeight(() -> styleFn().lineHeight)
+                                    |> weight(500)
+                                    |> fontFamily(fontFamilyWithTabular(st.fontFamily))
+                                    |> ink(() -> styleFn().markerColor),
+                            ])
+                                |> width(orderedMarkerW)
+                                |> padTRBL(0.4, 6.0, 0.0, 0.0)
+                                |> justifyEnd
+                                |> alignStart
+                                |> testId("md-ol-marker")
+                        } else {
+                            let dot = if (depth == 0) {
+                                emptyBox()
+                                    |> width(4.5)
+                                    |> height(4.5)
+                                    |> radius(2.25)
+                                    |> bg(() -> styleFn().markerColor)
+                            } else if (depth == 1) {
+                                emptyBox()
+                                    |> width(4.5)
+                                    |> height(4.5)
+                                    |> radius(2.25)
+                                    |> bg(transparent())
+                                    |> border(1.2, () -> styleFn().markerColor)
+                            } else {
+                                emptyBox()
+                                    |> width(4.0)
+                                    |> height(4.0)
+                                    |> radius(1.0)
+                                    |> bg(() -> styleFn().markerColor)
+                            };
+                            row([dot])
+                                |> width(18.0)
+                                |> padTRBL(bulletTopPad, 0.0, 0.0, 4.0)
+                                |> alignStart
+                                |> testId("md-bullet")
+                        },
+                    };
+                    let itemRole = RoleListItem { ordered: ordered, itemNum: itemNum, depth: depth, checked: it.checked };
+                    let contentCol = col(renderMdBlockList(it.blocks, styleFn, hooks, depth + 1, inQuote || isCheckedTask, Some(itemRole), 0))
                         |> fillW
-                        |> alignStart
-                        |> testId("md-list-item");
-                    ()
+                        |> gap(styleFn().margins.listBlockGap)
+                        |> alignStretch;
+                    emit(
+                        row([markerView, contentCol])
+                            |> fillW
+                            |> alignStart
+                            |> testId("md-list-item")
+                    )
                 },
                 Nil -> (),
             }
         }
-    })
+    });
+    col(itemRows)
         |> fillW
         |> gap(styleFn().listItemGap)
         |> padTRBL(if (depth > 0) 2.0 else 0.0, 0.0, 0.0, 0.0)
         |> alignStretch
-        |> testId(listTag);
-    ()
+        |> testId(listTag)
 }
 
 def blockVerticalMargins(blk: Block, m: MdMargins): (Float, Float) = match blk {
@@ -1334,6 +1281,18 @@ def headingMetrics(hs: MdHeadingScale, bodySz: Float, level: Int): (Float, Int) 
     else if (level == 5) (bodySz + hs.h5Delta, hs.h4Weight)
     else (bodySz + hs.h6Delta, hs.h4Weight)
 
+def runLegacyHookHost(runLegacy: () -> Bool): (View, Bool) / Build = {
+    let host = emptyBox() |> fillW |> alignStretch;
+    let handled = cell false;
+    let attached = withNode(host, (n: TreeNode) -> {
+        let _ = withBuildScope(host.tree, host.id, nodeEnsureOwner(n), () -> {
+            handled <- runLegacy()
+        });
+        ()
+    });
+    (attached, @handled)
+}
+
 def renderMdBlockList(
     blocks: List Block,
     styleFn: () -> MdStyle,
@@ -1342,81 +1301,74 @@ def renderMdBlockList(
     mutedBody: Bool,
     firstParaRole: Option TextBlockRole,
     quoteDepth: Int
-): Void = {
-    let cur = cell blocks;
-    let blkIdx = cell 0;
-    let prevMarginBot = cell 0.0;
+): List View / Build = {
     let initS = styleFn();
     let bodySz = initS.bodySize;
     let m = initS.margins;
     let hs = initS.headingScale;
-    while (match @cur { Nil -> false, _ -> true }) {
-        match @cur {
-            Cons(blk, rest) -> {
-                cur <- rest;
-                let isFirst = @blkIdx == 0;
-                blkIdx <- @blkIdx + 1;
-                let (mTop, mBot) = blockVerticalMargins(blk, m);
-                if (depth == 0 && !isFirst) {
-                    let collapsed = collapseMargin(@prevMarginBot, mTop);
-                    if (collapsed > 0.0) {
-                        let _ = emptyBox() |> fillW |> height(collapsed);
-                        ()
-                    }
-                };
-                prevMarginBot <- mBot;
-                match blk {
-                    Heading { level, inlines } -> {
-                        let (fs, fw) = headingMetrics(hs, bodySz, level);
-                        let topPad = if (depth == 0 || isFirst) 0.0 else maxFloat(0.0, m.headingTop - m.quoteBlockGap);
-                        let botPad = if (depth == 0) 0.0 else 1.0;
-                        let _ = col(() -> {
-                            mdInlinesBlock(inlines, styleFn, hooks, mutedBody || level >= 6, fs, fw, RoleHeading(level))
-                        })
-                            |> fillW
-                            |> padTRBL(topPad, 0.0, botPad, 0.0)
-                            |> alignStretch;
-                        ()
-                    },
-                    Paragraph(inlines) -> {
-                        let pRole = if (isFirst) {
-                            match firstParaRole {
-                                Some(r) -> r,
-                                None -> if (quoteDepth > 0) RoleQuote(quoteDepth) else RoleParagraph,
-                            }
-                        } else if (quoteDepth > 0) {
-                            RoleQuote(quoteDepth)
-                        } else {
-                            RoleParagraph
-                        };
-                        mdInlinesBlock(inlines, styleFn, hooks, mutedBody, if (mutedBody && depth == 0) bodySz - 0.5 else bodySz, 400, pRole)
-                    },
-                    Rule -> {
-                        let _ = row(() -> {
-                            let _ = emptyBox()
+    buildList(() -> {
+        let cur = cell blocks;
+        let blkIdx = cell 0;
+        let prevMarginBot = cell 0.0;
+        while (match @cur { Nil -> false, _ -> true }) {
+            match @cur {
+                Cons(blk, rest) -> {
+                    cur <- rest;
+                    let isFirst = @blkIdx == 0;
+                    blkIdx <- @blkIdx + 1;
+                    let (mTop, mBot) = blockVerticalMargins(blk, m);
+                    if (depth == 0 && !isFirst) {
+                        let collapsed = collapseMargin(@prevMarginBot, mTop);
+                        if (collapsed > 0.0) {
+                            emit(emptyBox() |> fillW |> height(collapsed))
+                        }
+                    };
+                    prevMarginBot <- mBot;
+                    let bv = match blk {
+                        Heading { level, inlines } -> {
+                            let (fs, fw) = headingMetrics(hs, bodySz, level);
+                            let topPad = if (depth == 0 || isFirst) 0.0 else maxFloat(0.0, m.headingTop - m.quoteBlockGap);
+                            let botPad = if (depth == 0) 0.0 else 1.0;
+                            col([
+                                mdInlinesBlock(inlines, styleFn, hooks, mutedBody || level >= 6, fs, fw, RoleHeading(level)),
+                            ])
                                 |> fillW
-                                |> height(1.0)
-                                |> bg(() -> styleFn().ruleColor);
-                            ()
-                        }) |> fillW |> padXY(0.0, if (depth == 0) 0.0 else 4.0) |> testId("md-rule");
-                        ()
-                    },
-                    Quote(innerBlocks) -> {
-                        let _ = col(() -> {
-                            renderMdBlockList(innerBlocks, styleFn, hooks, depth + 1, true, None, quoteDepth + 1)
-                        })
-                            |> fillW
-                            |> gap(m.quoteBlockGap)
-                            |> padTRBL(2.0, 0.0, 2.0, 12.0)
-                            |> bg(() -> styleFn().quoteBg)
-                            |> borderTRBL(0.0, 0.0, 0.0, 2.0, () -> styleFn().quoteLine)
-                            |> alignStretch
-                            |> testId("md-quote");
-                        ()
-                    },
-                    Callout { kind, title, blocks: innerBlocks } -> {
-                        let _ = col(() -> {
-                            let _ = mdSelectableText(title)
+                                |> padTRBL(topPad, 0.0, botPad, 0.0)
+                                |> alignStretch
+                        },
+                        Paragraph(inlines) -> {
+                            let pRole = if (isFirst) {
+                                match firstParaRole {
+                                    Some(r) -> r,
+                                    None -> if (quoteDepth > 0) RoleQuote(quoteDepth) else RoleParagraph,
+                                }
+                            } else if (quoteDepth > 0) {
+                                RoleQuote(quoteDepth)
+                            } else {
+                                RoleParagraph
+                            };
+                            mdInlinesBlock(inlines, styleFn, hooks, mutedBody, if (mutedBody && depth == 0) bodySz - 0.5 else bodySz, 400, pRole)
+                        },
+                        Rule -> {
+                            row([
+                                emptyBox()
+                                    |> fillW
+                                    |> height(1.0)
+                                    |> bg(() -> styleFn().ruleColor),
+                            ]) |> fillW |> padXY(0.0, if (depth == 0) 0.0 else 4.0) |> testId("md-rule")
+                        },
+                        Quote(innerBlocks) -> {
+                            col(renderMdBlockList(innerBlocks, styleFn, hooks, depth + 1, true, None, quoteDepth + 1))
+                                |> fillW
+                                |> gap(m.quoteBlockGap)
+                                |> padTRBL(2.0, 0.0, 2.0, 12.0)
+                                |> bg(() -> styleFn().quoteBg)
+                                |> borderTRBL(0.0, 0.0, 0.0, 2.0, () -> styleFn().quoteLine)
+                                |> alignStretch
+                                |> testId("md-quote")
+                        },
+                        Callout { kind, title, blocks: innerBlocks } -> {
+                            let titleV = mdSelectableText(title)
                                 |> fillW
                                 |> size(12.5)
                                 |> weight(600)
@@ -1426,49 +1378,58 @@ def renderMdBlockList(
                                     let (_, _, fg) = calloutColors(kind, styleFn());
                                     fg
                                 });
-                            if (listLen(innerBlocks) > 0) {
-                                renderMdBlockList(innerBlocks, styleFn, hooks, depth + 1, false, None, quoteDepth + 1)
-                            }
-                        })
-                            |> fillW
-                            |> gap(5.0)
-                            |> padTRBL(9.0, 14.0, 9.0, 14.0)
-                            |> bg(() -> {
-                                let (_, bgC, _) = calloutColors(kind, styleFn());
-                                bgC
-                            })
-                            |> borderTRBL(0.0, 0.0, 0.0, 2.5, () -> {
-                                let (lineC, _, _) = calloutColors(kind, styleFn());
-                                lineC
-                            })
-                            |> radius(4.0)
-                            |> alignStretch
-                            |> testId("md-callout");
-                        ()
-                    },
-                    ListBlock { ordered, start, items } -> {
-                        renderMdList(ordered, start, items, depth, styleFn, hooks, mutedBody)
-                    },
-                    Table { headers, aligns, rows } -> {
-                        renderMdTable(headers, aligns, rows, styleFn, hooks)
-                    },
-                    CodeBlock { info: _, lang, code } -> match hooks.renderCode {
-                        Some(customCodeFn) -> customCodeFn(lang, code),
-                        None -> defaultFlatCodeBlock(lang, code, styleFn),
-                    },
-                    Custom { kind, payload } -> {
-                        if (!((hooks.renderCustom)(kind, payload))) {
-                            match hooks.renderCode {
-                                Some(customCodeFn) -> customCodeFn(kind, payload),
+                            let children = if (listLen(innerBlocks) > 0) {
+                                Cons(titleV, renderMdBlockList(innerBlocks, styleFn, hooks, depth + 1, false, None, quoteDepth + 1))
+                            } else {
+                                [titleV]
+                            };
+                            col(children)
+                                |> fillW
+                                |> gap(5.0)
+                                |> padTRBL(9.0, 14.0, 9.0, 14.0)
+                                |> bg(() -> {
+                                    let (_, bgC, _) = calloutColors(kind, styleFn());
+                                    bgC
+                                })
+                                |> borderTRBL(0.0, 0.0, 0.0, 2.5, () -> {
+                                    let (lineC, _, _) = calloutColors(kind, styleFn());
+                                    lineC
+                                })
+                                |> radius(4.0)
+                                |> alignStretch
+                                |> testId("md-callout")
+                        },
+                        ListBlock { ordered, start, items } -> {
+                            renderMdList(ordered, start, items, depth, styleFn, hooks, mutedBody)
+                        },
+                        Table { headers, aligns, rows } -> {
+                            renderMdTable(headers, aligns, rows, styleFn, hooks)
+                        },
+                        CodeBlock { info: _, lang, code } -> match hooks.renderCode {
+                            Some(customCodeFn) -> {
+                                let (hv, _) = runLegacyHookHost(() -> { customCodeFn(lang, code); true });
+                                hv
+                            },
+                            None -> defaultFlatCodeBlock(lang, code, styleFn),
+                        },
+                        Custom { kind, payload } -> {
+                            let (hv, handled) = runLegacyHookHost(() -> (hooks.renderCustom)(kind, payload));
+                            if (handled) hv
+                            else match hooks.renderCode {
+                                Some(customCodeFn) -> {
+                                    let (cv, _) = runLegacyHookHost(() -> { customCodeFn(kind, payload); true });
+                                    cv
+                                },
                                 None -> defaultFlatCodeBlock(kind, payload, styleFn),
                             }
-                        }
-                    },
-                }
-            },
-            Nil -> (),
+                        },
+                    };
+                    emit(bv)
+                },
+                Nil -> (),
+            }
         }
-    }
+    })
 }
 
 /// Render a pre-parsed `List Block` with reactive theme tokens and extension hooks.
@@ -1476,26 +1437,35 @@ pub def renderMarkdownBlocks(
     blocks: List Block,
     styleFn: () -> MdStyle,
     hooks: MdHooks
-): View =
-    col(() -> {
-        let thMemo = memoEq(() -> useTheme());
-        let styleMemo = memo(() -> {
-            let _ = getMemo(thMemo);
-            styleFn()
+): View / Build = {
+    let host = emptyBox() |> fillW |> alignStretch;
+    withNode(host, (n: TreeNode) -> {
+        let own = nodeEnsureOwner(n);
+        let _ = withOwner(own, () -> {
+            let thMemo = memoEq(() -> useTheme());
+            let styleMemo = memo(() -> {
+                let _ = getMemo(thMemo);
+                styleFn()
+            });
+            let sharedStyleFn = () -> getMemo(styleMemo);
+            let _ = carafe.dsl.runBuildViewAndAttach(host.tree, host.id, own, false, false, () ->
+                col(renderMdBlockList(blocks, sharedStyleFn, hooks, 0, false, None, 0))
+                    |> fillW
+                    |> gap(0.0)
+                    |> alignStretch
+            );
+            ()
         });
-        let sharedStyleFn = () -> getMemo(styleMemo);
-        renderMdBlockList(blocks, sharedStyleFn, hooks, 0, false, None, 0)
+        ()
     })
-        |> fillW
-        |> gap(0.0)
-        |> alignStretch
+}
 
 /// Render a pre-parsed `markdown.Document` with reactive theme tokens and extension hooks.
 pub def renderMarkdown(
     doc: Document,
     styleFn: () -> MdStyle,
     hooks: MdHooks
-): View =
+): View / Build =
     renderMarkdownBlocks(doc.blocks, styleFn, hooks)
 
 /// Parse and render `raw` Markdown with custom reactive styling, `markdown.Options`, and extension hooks.
@@ -1504,12 +1474,12 @@ pub def markdownViewWith(
     styleFn: () -> MdStyle,
     opts: Options,
     hooks: MdHooks
-): View =
+): View / Build =
     renderMarkdown(parseWith(raw, opts), styleFn, hooks)
 
 /// Parse and render `raw` Markdown using a per-instance `memoEq` owned by the Markdown root node.
 /// Completely isolated across concurrent instances and disposes all theme subscriptions on subtree unmount.
-pub def markdownView(raw: String): View =
+pub def markdownView(raw: String): View / Build =
     markdownViewWith(raw, () -> mdStyleForTheme(useTheme()), defaultOptions(), defaultMdHooks())
 
 // ============================================================================

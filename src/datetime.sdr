@@ -14,7 +14,7 @@ use carafe.color.transparent
 use carafe.reactive.Env
 use carafe.signal.{Signal, signal, get, set, peek, setEq, (:=)}
 use carafe.overlay.{PopoverSpec, popoverSpec, popover}
-use carafe.tree.{TreeNode, NodeIcon, setNodeIcon, setNodeFocusable, setTreeFocusedId, markNodePaintDirty}
+use carafe.tree.{TreeNode, setNodeFocusable, setTreeFocusedId}
 use carafe.view.{
     View, PopoverAnchor, PopoverAlign, PopoverStart, popoverAnchor, bindAnchor, withNode,
     fillW, growW, width, height, minWidth, maxHeight, pad, padXY, padTRBL, gap,
@@ -25,7 +25,7 @@ use carafe.view.{
 }
 use carafe.dsl.{Build, empty, emptyBox, col, row, stack, text, switchView, buildList, emit}
 use carafe_ui.theme.{T, tok}
-use carafe_ui.icon.{IconSpec, iconCalendar, iconClock, iconChevronLeft, iconChevronRight}
+use carafe_ui.icon.{IconSpec, icon, iconSize, iconCalendar, iconClock, iconChevronLeft, iconChevronRight}
 use carafe_ui.a11y.{ariaRole, ariaExpanded, ariaSelected, focusVisibleRing}
 use carafe_ui.overlay.installCarafeThemeBridge
 use carafe_ui.ui.{IntoView, DisableTarget, disabled, disabledVal}
@@ -244,21 +244,6 @@ def monthName(month: Int): String =
     else if (month == 11) "November"
     else "December"
 
-def dtIconDsl(spec: IconSpec, sz: Float): View / Build = {
-    let v = emptyBox() |> width(sz) |> height(sz);
-    withNode(v, (n: TreeNode) -> {
-        setNodeIcon(n, NodeIcon {
-            ..carafe.tree.nodeIcon(n),
-            hasIcon: true,
-            path: spec.path,
-            viewBox: spec.viewBox,
-            strokeWidth: spec.strokeWidth,
-            flags: spec.flags,
-        });
-        markNodePaintDirty(v.tree, v.id)
-    })
-}
-
 // ============================================================================
 // 1. DatePicker (Popover Calendar Panel, Year/Month Switch, Today, Min/Max)
 // ============================================================================
@@ -391,7 +376,7 @@ instance IntoView DatePickerSpec {
                 |> size(T.fontMd)
                 |> tabularNums
                 |> ink(tok(th -> if (hasDate()) th.colors.ink else th.colors.inkSubtle)),
-            dtIconDsl(iconCalendar(), 15.0) |> ink(T.inkSubtle),
+            icon(iconCalendar()) |> iconSize(15.0) |> ink(T.inkSubtle),
         ])
             |> fillW
             |> height(T.fieldH)
@@ -432,7 +417,7 @@ instance IntoView DatePickerSpec {
         };
         let overlay = popover(openSig, anchor, pSpec, closeCal, (_close, _availH) -> {
             let header = row([
-                row([dtIconDsl(iconChevronLeft(), 14.0) |> ink(T.inkMuted)])
+                row([icon(iconChevronLeft()) |> iconSize(14.0) |> ink(T.inkMuted)])
                     |> width(26.0)
                     |> height(26.0)
                     |> alignMid
@@ -452,7 +437,7 @@ instance IntoView DatePickerSpec {
                     |> size(T.fontSm)
                     |> weight(600)
                     |> ink(T.ink),
-                row([dtIconDsl(iconChevronRight(), 14.0) |> ink(T.inkMuted)])
+                row([icon(iconChevronRight()) |> iconSize(14.0) |> ink(T.inkMuted)])
                     |> width(26.0)
                     |> height(26.0)
                     |> alignMid
@@ -691,7 +676,7 @@ instance IntoView TimePickerSpec {
                 |> size(T.fontMd)
                 |> tabularNums
                 |> ink(T.ink),
-            dtIconDsl(iconClock(), 15.0) |> ink(T.inkSubtle),
+            icon(iconClock()) |> iconSize(15.0) |> ink(T.inkSubtle),
         ])
             |> fillW
             |> height(T.fieldH)

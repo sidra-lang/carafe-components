@@ -23,7 +23,7 @@ use carafe.color.transparent
 use carafe.reactive.Env
 use carafe.signal.{Signal, signal, get, set, peek, setEq, (:=)}
 use carafe.list.{VirtualListSpec, fixedVirtualListSpec, virtualList}
-use carafe.tree.{TreeNode, NodeIcon, setNodeIcon, setNodeFocusable, markNodePaintDirty}
+use carafe.tree.{TreeNode, setNodeFocusable}
 use carafe.view.{
     View, ScrollController, withNode,
     fill, fillW, growW, width, height, minWidth, minHeight, maxHeight,
@@ -35,7 +35,7 @@ use carafe.view.{
 }
 use carafe.dsl.{Build, empty, emptyBox, col, row, stack, text, when, switchView, buildList, emit}
 use carafe_ui.theme.{T, tok}
-use carafe_ui.icon.{IconSpec, iconChevronUp, iconChevronDown, iconChevronsUpDown, iconCheck}
+use carafe_ui.icon.{IconSpec, icon, iconSize, iconChevronUp, iconChevronDown, iconChevronsUpDown, iconCheck}
 use carafe_ui.a11y.{ariaRole, ariaSelected, ariaChecked, ariaBusy, focusVisibleRing}
 use carafe_ui.feedback.{spinner, spinnerLabel}
 use carafe_ui.ui.{IntoView, intoView, emptyState, emptySubtitle}
@@ -273,21 +273,6 @@ pub def sortTableRows(rows: List a, cols: List (DataColumn a), st: SortState): L
 // Internal Helpers
 // ============================================================================
 
-def dtIconDsl(spec: IconSpec, sz: Float): View / Build = {
-    let v = emptyBox() |> width(sz) |> height(sz);
-    withNode(v, (n: TreeNode) -> {
-        setNodeIcon(n, NodeIcon {
-            ..carafe.tree.nodeIcon(n),
-            hasIcon: true,
-            path: spec.path,
-            viewBox: spec.viewBox,
-            strokeWidth: spec.strokeWidth,
-            flags: spec.flags,
-        });
-        markNodePaintDirty(v.tree, v.id)
-    })
-}
-
 def dtApplyColBox(c: DataColumn a): View -> View = (v: View) -> {
     let minW = tableClampColWidth(c.colMinWidth, 24.0);
     if (c.colGrow > 0.0) {
@@ -432,7 +417,7 @@ pub def tableTestId(tid: String): DataTableSpec a k -> DataTableSpec a k =
 
 def renderCheckboxCell(checkedFn: () -> Bool, onToggle: () -> Void, ariaLbl: String, tid: String): View / {Build, Env} = {
     let box = row([
-        when(checkedFn, () -> dtIconDsl(iconCheck(), 11.0) |> ink(T.accentInk)),
+        when(checkedFn, () -> icon(iconCheck()) |> iconSize(11.0) |> ink(T.accentInk)),
     ])
         |> width(16.0)
         |> height(16.0)
@@ -537,9 +522,9 @@ instance (Eq a, Eq k, Hash k) => IntoView (DataTableSpec a k) {
                         st.colIdx == colIndex && st.dir == SortDesc
                     };
                     row([
-                        when(isAsc, () -> dtIconDsl(iconChevronUp(), 12.0) |> ink(T.ink)),
-                        when(isDesc, () -> dtIconDsl(iconChevronDown(), 12.0) |> ink(T.ink)),
-                        when(() -> !(isAsc()) && !(isDesc()), () -> dtIconDsl(iconChevronsUpDown(), 12.0) |> ink(T.inkSubtle)),
+                        when(isAsc, () -> icon(iconChevronUp()) |> iconSize(12.0) |> ink(T.ink)),
+                        when(isDesc, () -> icon(iconChevronDown()) |> iconSize(12.0) |> ink(T.ink)),
+                        when(() -> !(isAsc()) && !(isDesc()), () -> icon(iconChevronsUpDown()) |> iconSize(12.0) |> ink(T.inkSubtle)),
                     ]) |> alignMid
                 } else empty();
                 let hCell0 = row([

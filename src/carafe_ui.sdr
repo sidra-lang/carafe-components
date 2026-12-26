@@ -39,7 +39,8 @@ pub use carafe_ui.icon.{
     iconFlag, iconStar, iconHeart, iconTag,
     iconWifi, iconWifiOff, iconCloud, iconCloudUpload, iconCloudDownload,
     iconServer, iconMonitor, iconSmartphone,
-    iconClock, iconCalendar, iconTimer, iconHourglass, iconCalendarDays, iconHistory
+    iconClock, iconCalendar, iconTimer, iconHourglass, iconCalendarDays, iconHistory,
+    iconCarafe
 }
 pub use carafe_ui.theme.{
     Theme, ThemeColors, ThemeSurfaces, ThemeFloating, ThemeMetrics, ThemeTypography, ThemeMotion, ThemeStyle,
@@ -88,7 +89,7 @@ pub use carafe_ui.chart.{
 pub use carafe_ui.form.{
     Choice, Form, FormVal, tabs, choicePicker, form, choiceTag, choiceNames, hmrChoice,
     FormFieldSpec, formField, formFieldLabel, formFieldRequired, formFieldHelper, formFieldHelperDyn, formFieldError, formFieldErrorDyn, formFieldTestId,
-    PasswordFieldSpec, passwordField, passwordFieldDyn, passwordShowToggle, passwordRevealed, passwordFieldStyle, passwordSubmitOnEnter, passwordOnSubmit, passwordFocus, passwordInputTestId, passwordToggleTestId, passwordSyncMasked,
+    PasswordFieldSpec, passwordField, passwordFieldDyn, passwordShowToggle, passwordRevealed, passwordFieldStyle, passwordSubmitOnEnter, passwordOnSubmit, passwordFocus, passwordInputTestId, passwordToggleTestId, passwordClampCursorChars, passwordSyncMaskedWithCursor, passwordSyncMasked,
     OTPInputSpec, otpInput, otpLength, otpInvalid, otpMask, otpOnComplete, otpTestId,
     otpClampFocus, otpAdvanceFocus, otpRetreatFocus, otpBackspaceFocus, otpPasteNextFocus, otpFilterDigits, otpApplyPaste
 }
@@ -134,7 +135,7 @@ pub use carafe_ui.ui.{
     BadgeSpec, badge, badgeAccent, badgeSuccess, badgeDanger,
     AsyncState, AsyncLoading, AsyncError, AsyncEmpty, AsyncReady, asyncListState, asyncSwitch, asyncSwitchLive, asyncView,
     disclosure, heading, mutedText, selectableText, divider, card,
-    checkbox, toggle, stepperInt, stepperFloat, segmented, kbd, splitPane
+    checkbox, toggle, toggleOn, stepperInt, stepperFloat, segmented, kbd, splitPane
 }
 pub use carafe_ui.a11y.{
     RovingDir, RovingForward, RovingBackward, RovingHome, RovingEnd,
@@ -164,8 +165,8 @@ pub use carafe_ui.feedback.{
     alertAction, alertActionView, alertDismissible, alertOpen, alertTestId
 }
 pub use carafe_ui.overlay.{
-    installCarafeThemeBridge, themeFloatingSurface, defaultToastSurface, themedToastHost,
-    tooltipPlaceBelowInt, tooltipTopInt,
+    installCarafeThemeBridge, themeFloatingSurface, defaultToastView, defaultToastSurface, themedToastHost,
+    tooltipPlaceBelowInt, tooltipTopInt, menuScrollMaxHeightInt,
     DialogSpec, dialog, dialogOn, alertDialog, alertDialogOn,
     dialogDescription, dialogDescriptionDyn, dialogBody,
     dialogPrimary, dialogDanger, dialogSecondary, dialogCancelLabel, dialogCloseOnAction,
@@ -183,7 +184,9 @@ pub use carafe_ui.overlay.{
     ContextMenuSpec, contextMenu, contextMenuWidth, contextMenuCloseOnSelect, contextMenuPanelTestId, contextMenuScrimTestId,
     TooltipPlacement, TooltipTop, TooltipBottom,
     TooltipSpec, tooltip, tooltipDyn,
-    tooltipPlacement, tooltipDelayMs, tooltipMaxWidth, tooltipGap, tooltipDisabled, tooltipTestId
+    tooltipPlacement, tooltipDelayMs, tooltipMaxWidth, tooltipGap, tooltipDisabled, tooltipTestId,
+    DrawerSide, DrawerLeft, DrawerRight, DrawerBottom,
+    DrawerSpec, drawer, drawerOn, drawerWidth, drawerHeight, drawerDismissOnBackdrop, drawerTestId, drawerScrimTestId
 }
 pub use carafe_ui.data_table.{
     TableAlign, TableLeft, TableCenter, TableRight,
@@ -206,12 +209,37 @@ pub use carafe_ui.command_palette.{
     paletteClampActiveIdx, filterCommandItems, buildPaletteEntries,
     CommandPaletteSpec, commandPalette, commandPaletteOn,
     palettePlaceholder, paletteEmptyText, paletteWidth, paletteMaxHeight, paletteCloseOnSelect,
-    palettePanelTestId, paletteBackdropTestId, paletteSearchTestId
+    palettePanelTestId, paletteBackdropTestId, paletteSearchTestId,
+    paletteScopeBar, paletteLoading, paletteError, paletteEmptyView, paletteAutoFocus
+}
+pub use carafe_ui.syntax.{
+    SyntaxPalette, syntaxPaletteForTheme, syntaxClampSlice, syntaxLineCount, normalizeSyntaxLang, highlightCode,
+    copyButtonStyled, copyButton, copyChip, copyButtonDyn, renderCodeBlockStyled,
+    CodeBlockSpec, codeBlock, codeBlockTitle, codeBlockCopyable, codeBlockLineNumbers, codeBlockHighlight,
+    codeBlockMaxH, codeBlockTestId, codeBlockCopyTestId
+}
+pub use carafe_ui.diff.{
+    DiffLineKind, DiffContext, DiffAdd, DiffDel, DiffHunk, DiffHeader, DiffLine, DiffFile,
+    diffAdvanceLineNos, diffClampFoldLines, diffLineStats, parseUnifiedDiffLines, parseUnifiedDiff,
+    DiffViewSpec, diffView, diffViewFiles, diffFoldAfter, diffDefaultExpanded, diffShowLineNumbers, diffShowCopy, diffTestId
+}
+pub use carafe_ui.composer.{
+    ComposerSpec, composer, composerPlaceholder, composerPlaceholderDyn,
+    composerHeader, composerFooterLeft, composerFooterRight,
+    composerMinH, composerMaxH, composerSubmitOnEnter, composerEnterKeyHint,
+    composerFocus, composerDisabled, composerSendDisabled, composerSending,
+    composerTestId, composerInputTestId, composerSendTestId
+}
+pub use carafe_ui.message_list.{
+    scrollAtBottomInt, bottomAnchorOnScroll, bottomAnchorOnAppend, bottomAnchorJumpToBottom,
+    MessageListController, messageListController, msgIsPinned, msgUnreadCount, msgJumpToBottom, msgNotifyAppended,
+    messageListWithController, messageList
 }
 pub use carafe_ui.structure.{
     AccordionMode, AccordionSingle, AccordionMultiple,
     AccordionItem, accordionItem, accSubtitle, accIcon, accDisabled, accTestId, accordionNextExpanded,
     AccordionSpec, accordion, accordionOn, accordionMode, accordionSingle, accordionMultiple, accordionBordered, accordionTestId,
+    CollapsibleSpec, collapsible, collapsibleOn, collapsibleSpec, collapsibleBordered, collapsibleTestId,
     AvatarSize, AvatarSm, AvatarMd, AvatarLg,
     avatarOverflowCount, avatarVisibleCount, avatarExtractInitials,
     AvatarSpec, avatar, avatarInitials, avatarIcon, avatarSize, avatarSm, avatarMd, avatarLg, avatarBg, avatarInk, avatarTestId,
