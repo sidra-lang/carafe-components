@@ -33,7 +33,7 @@ use carafe_ui.icon.{IconSpec, icon, iconSize, iconChevronDown, iconCheck, iconCl
 use carafe_ui.a11y.{
     RovingForward, RovingVertical, RovingWrap, RovingClamp,
     rovingFindEnabled, rovingHandleKey, rovingController, rovingSetEnabledFn, rovingSetCount,
-    rovingSetActive, rovingActiveIndex, ariaRole, ariaExpanded, ariaSelected, focusVisibleRing
+    rovingSetActive, rovingClearActive, rovingActiveIndex, rovingInitialIndex, ariaRole, ariaExpanded, ariaSelected, focusVisibleRing
 }
 use carafe_ui.overlay.installCarafeThemeBridge
 use carafe_ui.ui.{
@@ -303,8 +303,7 @@ instance (Eq a) => IntoView (SelectSpec a) {
         rovingSetEnabledFn(rc, idx -> selectEnabledAt(sp.options, idx));
         let openMenu = () -> {
             if (!((sp.disabledFn)())) {
-                let first = selectFirstEnabled(sp.options);
-                if (first >= 0) { rovingSetActive(rc, first) };
+                rovingClearActive(rc);
                 let _ = setEq(openSig, true);
                 ()
             }
@@ -520,8 +519,7 @@ instance (Eq a) => IntoView (ComboboxSpec a) {
         let syncRoving = (list: List (SelectOption a)) -> {
             rovingSetCount(rc, listLen(list));
             rovingSetEnabledFn(rc, idx -> selectEnabledAt(list, idx));
-            let first = selectFirstEnabled(list);
-            rovingSetActive(rc, first)
+            rovingClearActive(rc)
         };
         let openMenu = () -> {
             if (!((sp.disabledFn)())) {
@@ -738,7 +736,7 @@ instance (Eq a) => IntoView (MultiComboboxSpec a) {
         let syncRoving = (list: List (SelectOption a)) -> {
             rovingSetCount(rc, listLen(list));
             rovingSetEnabledFn(rc, idx -> selectEnabledAt(list, idx));
-            rovingSetActive(rc, selectFirstEnabled(list))
+            rovingClearActive(rc)
         };
         let openMenu = () -> {
             if (!((sp.disabledFn)())) {

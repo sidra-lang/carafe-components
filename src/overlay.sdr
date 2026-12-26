@@ -1170,7 +1170,7 @@ pub def menuScrimTestId(tid: String): DropdownMenuSpec -> DropdownMenuSpec = sp 
 instance IntoView DropdownMenuSpec {
     def intoView(sp: DropdownMenuSpec): View / {Build, Env} = {
         installCarafeThemeBridge();
-        let activeIdx = signal(menuFirstInteractive(sp.items));
+        let activeIdx = signal(-1);
         let subOpt: Cell (Option (String, List MenuItem)) = cell None;
         let subLabelSig = signal("");
         let subActiveIdx = signal(-1);
@@ -1188,7 +1188,7 @@ instance IntoView DropdownMenuSpec {
         popover(sp.openFn, sp.anchor, pSpec, () -> {
             subOpt <- None;
             let _ = setEq(subLabelSig, "");
-            let _ = setEq(activeIdx, menuFirstInteractive(sp.items));
+            let _ = setEq(activeIdx, -1);
             (sp.onCloseFn)()
         }, (close, availH) ->
             buildMenuPanel(sp.items, close, sp.closeOnSelect, activeIdx, subOpt, subLabelSig, subActiveIdx, sp.panelTid, availH)
@@ -1272,14 +1272,14 @@ pub def contextMenuScrimTestId(tid: String): ContextMenuSpec -> ContextMenuSpec 
 instance IntoView ContextMenuSpec {
     def intoView(sp: ContextMenuSpec): View / {Build, Env} = {
         installCarafeThemeBridge();
-        let activeIdx = signal(menuFirstInteractive(sp.items));
+        let activeIdx = signal(-1);
         let subOpt: Cell (Option (String, List MenuItem)) = cell None;
         let subLabelSig = signal("");
         let subActiveIdx = signal(-1);
         let close = () -> {
             subOpt <- None;
             let _ = setEq(subLabelSig, "");
-            let _ = setEq(activeIdx, menuFirstInteractive(sp.items));
+            let _ = setEq(activeIdx, -1);
             closeContextMenu(sp.ctrl)
         };
         let capturedEnv = reactorEnvFrame(compatReactor());

@@ -388,11 +388,11 @@ pub def defaultThemeMotion(): ThemeMotion = ThemeMotion {
     reducedMotion: false,
 }
 
-/// Default minimal flat style strategy (underline tabs, 1px hairline list rows, subtle fields, crisp hairline buttons).
+/// Default minimal flat style strategy (underline tabs, 1px hairline list rows, outlined fields, crisp hairline buttons).
 pub def defaultThemeStyle(): ThemeStyle = ThemeStyle {
     tabStyle: TabUnderline,
     rowStyle: RowHairline,
-    fieldStyle: FieldSubtle,
+    fieldStyle: FieldOutlined,
     buttonBorderWidth: 1.0,
 }
 

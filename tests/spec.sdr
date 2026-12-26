@@ -169,6 +169,7 @@ use carafe_ui.a11y.{
     RovingState, rovingStateValid, rovingClampIndex, rovingStepRaw, rovingNextCandidate, rovingScanDecision,
     rovingStateMove, rovingDirScansForward, rovingFindEnabled, rovingHandleKey,
     rovingController, rovingSetEnabledFn, rovingSetCount, rovingActiveIndex, rovingMove, rovingKeyHandler,
+    rovingInitialIndex, rovingClampOrNone, rovingClearActive,
     tabStop, focusVisibleRing, focusVisibleWithin, ariaStateOf,
     ariaFormatLabel, emptyAriaState, ariaRole, ariaExpanded, ariaSelected, ariaChecked, ariaInvalid, ariaBusy
 }
@@ -1491,7 +1492,9 @@ def testDialogsMenusAndTooltips(): Void = {
     assert(match testerFindTag(ddT, "ui-dropdown-panel") { Some(_) -> true, None -> false });
     assert(testerHasDrawnText(ddT, "Actions"));
     assert(testerHasDrawnText(ddT, "Rename"));
-    // Keyboard ArrowDown skips disabled+divider -> checkbox -> Enter toggles chk
+    // Menu opens with no default gray highlight (activeIdx == -1);
+    // first ArrowDown activates "Rename", second ArrowDown skips disabled+divider -> checkbox -> Enter toggles chk.
+    testerKey(ddT, "ArrowDown", false, false);
     testerKey(ddT, "ArrowDown", false, false);
     testerKey(ddT, "Enter", false, false);
     let _ = testerStep(ddT);
@@ -1696,7 +1699,9 @@ def testWave2SelectAndCombobox(): Void = {
     assert(testerClickTag(scT, "w2-sel"));
     let _ = testerSettleAnims(scT);
     assert(match testerFindTag(scT, "w2-sel-panel") { Some(_) -> true, None -> false });
-    // Initial active = 0 ("us"), ArrowDown skips disabled(1) -> lands on 2 ("jp")
+    // Initial active = -1 (no default gray highlight); first ArrowDown activates 0 ("us"),
+    // second ArrowDown skips disabled(1) -> lands on 2 ("jp").
+    testerKey(scT, "ArrowDown", false, false);
     testerKey(scT, "ArrowDown", false, false);
     testerKey(scT, "Enter", false, false);
     let _ = testerSettleAnims(scT);
@@ -2725,6 +2730,23 @@ def testWave1LoomReady(): Void = {
     printLn("[PASS] carafe_ui.wave1_loom_ready (runtimeCreateDsl zero-panic, syntax, diff, collapsible, composer, toggleOn, password cursor, commandPalette, messageList, drawer, dropdown flip+scroll, progress)")
 }
 
+def testRovingInitialIndexAndSelectHighlight(): Void = {
+    assert(rovingInitialIndex() == -1);
+    assert(rovingClampOrNone(-1, 5) == -1);
+    assert(rovingClampOrNone(-1, 0) == -1);
+    assert(rovingClampOrNone(0, 0) == -1);
+    assert(rovingClampOrNone(2, 5) == 2);
+    assert(rovingClampOrNone(9, 5) == 4);
+    let rc = rovingController(4, RovingVertical, RovingWrap);
+    rovingClearActive(rc);
+    assert(peek(rc.activeSig) == -1);
+    rovingSetCount(rc, 3);
+    assert(peek(rc.activeSig) == -1);
+    let next = rovingHandleKey(RovingVertical, RovingWrap, peek(rc.activeSig), 3, _ -> true, "ArrowDown");
+    assert(next == Some(0));
+    printLn("[PASS] carafe_ui.roving_initial_index (no default row-0 gray highlight on open)")
+}
+
 def main(): Void = {
     testGenericTabsAndForm();
     testVectorIcons();
@@ -2748,5 +2770,6 @@ def main(): Void = {
     testMobileTouchSizing();
     testBatch2Regressions();
     testWave1LoomReady();
+    testRovingInitialIndexAndSelectHighlight();
     printLn("ALL carafe_ui tests passed.")
 }

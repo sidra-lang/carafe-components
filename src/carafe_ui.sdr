@@ -141,9 +141,9 @@ pub use carafe_ui.a11y.{
     RovingDir, RovingForward, RovingBackward, RovingHome, RovingEnd,
     RovingMode, RovingWrap, RovingClamp,
     RovingOrientation, RovingVertical, RovingHorizontal, RovingBoth,
-    RovingState, rovingStateValid, rovingClampIndex, rovingStepRaw, rovingNextCandidate, rovingScanDecision, rovingStateMove, rovingDirScansForward,
+    RovingState, rovingStateValid, rovingInitialIndex, rovingClampOrNone, rovingClampIndex, rovingStepRaw, rovingNextCandidate, rovingScanDecision, rovingStateMove, rovingDirScansForward,
     rovingFindEnabled, rovingKeyDir, rovingHandleKey,
-    RovingController, rovingController, rovingSetEnabledFn, rovingSetCount, rovingActiveIndex, rovingActiveSignal, rovingSetActive, rovingMove, rovingKeyHandler, tabStop,
+    RovingController, rovingController, rovingSetEnabledFn, rovingSetCount, rovingActiveIndex, rovingActiveSignal, rovingSetActive, rovingClearActive, rovingMove, rovingKeyHandler, tabStop,
     focusVisibleRing, focusVisibleRingColor, focusVisibleWithin, focusable,
     AriaState, emptyAriaState, ariaFormatLabel, ariaStateOf,
     ariaRole, ariaExpanded, ariaSelected, ariaChecked, ariaInvalid, ariaBusy
