@@ -11,6 +11,7 @@ use carafe.reactive.{
     Reactor, Env, EnvKey, envKeyNew, envFrameHasKey, reactorEnvFrame, useEnv, readEnvInFrame,
     provideEnvInReactor, overrideEnvInReactor, provideEnvSyncInReactor, overrideEnvSyncInReactor
 }
+use carafe.viewport.{SizeClass, Compact, Regular, Expanded, sizeClassBucket}
 use carafe.signal.{
     Signal, SlotKey, Live, compatReactor, slotKeyNew, reactorSlot, signal, get, set, setEq, liveRead, untracked
 }
@@ -304,29 +305,68 @@ pub def themeMetricsFor(scale: ThemeScale): ThemeMetrics = match scale {
     },
     ScaleTouch -> ThemeMetrics {
         radiusSm: 6.0,
-        radiusMd: 9.0,
+        radiusMd: 8.0,
         radiusLg: 12.0,
         radiusPill: 999.0,
         fontXs: 12.0,
-        fontSm: 13.0,
-        fontMd: 14.5,
+        fontSm: 13.5,
+        fontMd: 15.0,
         fontLg: 16.5,
-        fontXl: 19.0,
+        fontXl: 21.0,
         lineHeight: 1.45,
         spaceXs: 4.0,
         spaceSm: 8.0,
         spaceMd: 14.0,
         spaceLg: 18.0,
         spaceXl: 26.0,
-        controlSmH: 36.0,
-        controlMdH: 42.0,
-        controlLgH: 48.0,
+        controlSmH: 34.0,
+        controlMdH: 40.0,
+        controlLgH: 44.0,
         iconBtnMin: 40.0,
         rowMinH: 52.0,
-        menuItemH: 42.0,
+        menuItemH: 44.0,
         tabH: 42.0,
         fieldH: 42.0,
     },
+}
+
+/// Verified mapping from `SizeClass` bucket (`0` Compact, `1` Regular, `2` Expanded)
+/// to `ThemeScale` bucket (`1` Touch, `0` Compact).
+pub verified def themeScaleBucketForSizeClass(bucket: Int): Int
+    requires bucket >= 0 && bucket <= 2
+    ensures r -> (r == 0 || r == 1)
+        && (bucket == 0 ==> r == 1)
+        && (bucket > 0 ==> r == 0)
+= if (bucket == 0) 1 else 0
+
+/// Verified minimum hit-target floor in logical pixels (`max(basePx, minPx)`).
+pub verified def touchTargetMinPx(basePx: Int, minPx: Int): Int
+    requires basePx >= 0 && minPx >= 0
+    ensures r -> r >= basePx && r >= minPx && (r == basePx || r == minPx)
+= if (basePx >= minPx) basePx else minPx
+
+/// Verified ascending control height scale & minimum hit-target check.
+pub verified def controlScaleValid(smH: Int, mdH: Int, lgH: Int, iconMin: Int, minSm: Int, minIcon: Int): Bool
+    ensures ok -> ok == (smH >= minSm && smH <= mdH && mdH <= lgH && iconMin >= minIcon)
+= smH >= minSm && smH <= mdH && mdH <= lgH && iconMin >= minIcon
+
+/// Return whether a `Theme` uses the mobile/tablet `ScaleTouch` density preset.
+pub def isTouchScale(th: Theme): Bool = match th.scale {
+    ScaleTouch -> true,
+    ScaleCompact -> false,
+}
+
+/// Derive the default `ThemeScale` for a responsive `SizeClass` (`Compact` -> `ScaleTouch`, else `ScaleCompact`).
+pub def themeScaleForSizeClass(sc: SizeClass): ThemeScale = {
+    let bucket = match sc { Compact -> 0, Regular -> 1, Expanded -> 2 };
+    if (themeScaleBucketForSizeClass(bucket) == 1) ScaleTouch else ScaleCompact
+}
+
+/// Derive the default `ThemeScale` from a logical viewport width in pixels.
+pub def themeScaleForWidth(widthPx: Float): ThemeScale = {
+    let wInt = if (widthPx < 0.0) 0 else floatToInt(widthPx);
+    let bucket = sizeClassBucket(wInt);
+    if (themeScaleBucketForSizeClass(bucket) == 1) ScaleTouch else ScaleCompact
 }
 
 /// Derive default typography defaults from `ThemeMetrics`.

@@ -26,7 +26,7 @@ use carafe.view.{
     onClick, onDrag, onDragEnd, onDragCancel, onKey, testId
 }
 use carafe.dsl.{Build, empty, emptyBox, col, row, stack, text, when, buildList, emit}
-use carafe_ui.theme.{T, tok}
+use carafe_ui.theme.{T, tok, isTouchScale}
 use carafe_ui.a11y.{
     RovingOrientation, RovingVertical, RovingHorizontal, RovingBoth, RovingWrap,
     rovingFindEnabled, rovingHandleKey, rovingController, rovingSetEnabledFn, rovingSetActive,
@@ -383,9 +383,9 @@ instance (Eq a) => IntoView (RadioGroupSpec a) {
                             |> bg(tok(th -> if (isDis()) th.colors.inkSubtle else th.colors.accent))
                     ),
                 ])
-                    |> width(16.0)
-                    |> height(16.0)
-                    |> radius(8.0)
+                    |> width(tok(th -> if (isTouchScale(th)) 20.0 else 16.0))
+                    |> height(tok(th -> if (isTouchScale(th)) 20.0 else 16.0))
+                    |> radius(tok(th -> if (isTouchScale(th)) 10.0 else 8.0))
                     |> alignMid
                     |> justifyMid
                     |> bg(T.surface)
@@ -408,7 +408,8 @@ instance (Eq a) => IntoView (RadioGroupSpec a) {
                     else empty(),
                 ]) |> gap(2.0) |> alignStart;
                 let row0 = row([dotRing, itemContent])
-                    |> gap(8.0)
+                    |> minHeight(tok(th -> if (isTouchScale(th)) 44.0 else 0.0))
+                    |> gap(10.0)
                     |> padXY(6.0, 5.0)
                     |> alignMid
                     |> radius(T.radiusSm)
@@ -573,6 +574,7 @@ instance IntoView SliderSpec {
             },
         };
         let fillWidthFn = () -> thumbLeftFn() + halfThumb;
+        let hitH = tok(th -> if (isTouchScale(th)) 40.0 else 24.0);
         let trackVisual = stack([
             // Inactive flat hairline track
             row([
@@ -582,7 +584,7 @@ instance IntoView SliderSpec {
                     |> radius(trackH * 0.5)
                     |> bg(T.surfaceSubtle)
                     |> border(1.0, T.line),
-            ]) |> fillW |> height(24.0) |> alignMid,
+            ]) |> fillW |> height(hitH) |> alignMid,
             // Active solid fill bar
             row([
                 emptyBox()
@@ -590,7 +592,7 @@ instance IntoView SliderSpec {
                     |> height(trackH)
                     |> radius(trackH * 0.5)
                     |> bg(tok(th -> if ((sp.disabledFn)()) th.colors.inkSubtle else th.colors.accent)),
-            ]) |> fillW |> height(24.0) |> alignMid |> justifyStart,
+            ]) |> fillW |> height(hitH) |> alignMid |> justifyStart,
             // Flat crisp thumb (zero shadow, 1.5px ring)
             row([
                 emptyBox()
@@ -604,11 +606,11 @@ instance IntoView SliderSpec {
                     |> offsetX(thumbLeftFn),
             ])
                 |> fillW
-                |> height(24.0)
+                |> height(hitH)
                 |> alignMid
                 |> justifyStart,
         ])
-            |> height(24.0)
+            |> height(hitH)
             |> focusVisibleRing
             |> radius(T.radiusSm)
             |> cursor(() -> if ((sp.disabledFn)()) CursorNotAllowed else CursorPointer)
@@ -779,6 +781,7 @@ instance IntoView RangeSliderSpec {
             let (_, hi) = curPair();
             sliderRatioFloat(hi, sp.minV, sp.maxV) * usableWidthFn()
         };
+        let hitH = tok(th -> if (isTouchScale(th)) 40.0 else 24.0);
         let trackVisual = stack([
             row([
                 emptyBox()
@@ -787,7 +790,7 @@ instance IntoView RangeSliderSpec {
                     |> radius(trackH * 0.5)
                     |> bg(T.surfaceSubtle)
                     |> border(1.0, T.line),
-            ]) |> fillW |> height(24.0) |> alignMid,
+            ]) |> fillW |> height(hitH) |> alignMid,
             row([
                 emptyBox()
                     |> width(() -> maxFloat(0.0, highLeftFn() - lowLeftFn()))
@@ -797,7 +800,7 @@ instance IntoView RangeSliderSpec {
                     |> offsetX(() -> lowLeftFn() + halfThumb),
             ])
                 |> fillW
-                |> height(24.0)
+                |> height(hitH)
                 |> alignMid
                 |> justifyStart,
             // Lower thumb
@@ -813,7 +816,7 @@ instance IntoView RangeSliderSpec {
                     |> offsetX(lowLeftFn),
             ])
                 |> fillW
-                |> height(24.0)
+                |> height(hitH)
                 |> alignMid
                 |> justifyStart,
             // Upper thumb
@@ -829,11 +832,11 @@ instance IntoView RangeSliderSpec {
                     |> offsetX(highLeftFn),
             ])
                 |> fillW
-                |> height(24.0)
+                |> height(hitH)
                 |> alignMid
                 |> justifyStart,
         ])
-            |> height(24.0)
+            |> height(hitH)
             |> focusVisibleRing
             |> radius(T.radiusSm)
             |> cursor(() -> if ((sp.disabledFn)()) CursorNotAllowed else CursorPointer)

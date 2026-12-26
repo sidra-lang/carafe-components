@@ -50,6 +50,8 @@ pub use carafe_ui.theme.{
     highContrastSignal, themeHighContrast, setHighContrast,
     reducedMotionSignal, themeReducedMotion, setThemeReducedMotion,
     ThemeScale, ScaleCompact, ScaleTouch,
+    themeScaleBucketForSizeClass, touchTargetMinPx, controlScaleValid,
+    isTouchScale, themeScaleForSizeClass, themeScaleForWidth,
     TabStyle, TabUnderline, TabPill, TabBoxed,
     RowStyle, RowHairline, RowNone, RowInset,
     FieldStyle, FieldPlain, FieldSubtle, FieldOutlined, FieldUnderline,

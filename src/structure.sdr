@@ -29,7 +29,7 @@ use carafe.view.{
     onClick, onKey, testId
 }
 use carafe.dsl.{Build, empty, emptyBox, col, row, text, when, switchView, buildList, emit}
-use carafe_ui.theme.{T, tok}
+use carafe_ui.theme.{T, tok, isTouchScale}
 use carafe_ui.icon.{IconSpec, iconChevronRight, iconChevronDown, iconChevronLeft, iconClose}
 use carafe_ui.a11y.{ariaRole, ariaExpanded, ariaSelected, focusVisibleRing}
 use carafe_ui.ui.{IntoView, intoView}
@@ -206,7 +206,7 @@ instance IntoView AccordionSpec {
                     ]) |> alignMid |> justifyMid,
                 ])
                     |> fillW
-                    |> minHeight(42.0)
+                    |> minHeight(tok(th -> if (isTouchScale(th)) 48.0 else 42.0))
                     |> padXY(12.0, 8.0)
                     |> gap(10.0)
                     |> alignMid
@@ -548,8 +548,8 @@ instance IntoView TagSpec {
         let closeBtn = match sp.onCloseOpt {
             Some(cb) -> {
                 let b0 = row([stIconDsl(iconClose(), 10.5) |> ink(fgTok)])
-                    |> width(16.0)
-                    |> height(16.0)
+                    |> width(tok(th -> if (isTouchScale(th)) 24.0 else 16.0))
+                    |> height(tok(th -> if (isTouchScale(th)) 24.0 else 16.0))
                     |> alignMid
                     |> justifyMid
                     |> radius(T.radiusSm)
@@ -566,7 +566,7 @@ instance IntoView TagSpec {
             text(sp.labelFn) |> maxLines(1) |> size(T.fontXs) |> weight(500) |> ink(fgTok),
             closeBtn,
         ])
-            |> height(24.0)
+            |> height(tok(th -> if (isTouchScale(th)) 32.0 else 24.0))
             |> padTRBL(0.0, if (hasClose) 4.0 else 8.0, 0.0, 8.0)
             |> gap(4.0)
             |> alignMid
@@ -868,11 +868,12 @@ instance IntoView PaginationSpec {
             let (cur, total) = pair;
             let hasPrev = cur > 1;
             let hasNext = cur < total;
+            let pageBtnH = tok(th -> if (isTouchScale(th)) th.metrics.controlMdH else 30.0);
             let prevBtn = row([
                 stIconDsl(iconChevronLeft(), 14.0) |> ink(if (hasPrev) T.ink else T.inkSubtle),
             ])
-                |> width(30.0)
-                |> height(30.0)
+                |> width(pageBtnH)
+                |> height(pageBtnH)
                 |> alignMid
                 |> justifyMid
                 |> bg(T.surface)
@@ -888,8 +889,8 @@ instance IntoView PaginationSpec {
             let nextBtn = row([
                 stIconDsl(iconChevronRight(), 14.0) |> ink(if (hasNext) T.ink else T.inkSubtle),
             ])
-                |> width(30.0)
-                |> height(30.0)
+                |> width(pageBtnH)
+                |> height(pageBtnH)
                 |> alignMid
                 |> justifyMid
                 |> bg(T.surface)
@@ -911,8 +912,8 @@ instance IntoView PaginationSpec {
                             row([
                                 text("…") |> size(T.fontSm) |> ink(T.inkSubtle),
                             ])
-                                |> width(26.0)
-                                |> height(30.0)
+                                |> width(tok(th -> if (isTouchScale(th)) 32.0 else 26.0))
+                                |> height(pageBtnH)
                                 |> alignMid
                                 |> justifyMid
                                 |> testId(sp.tid + "-ellipsis-" + intToStr(@ei))
@@ -926,8 +927,8 @@ instance IntoView PaginationSpec {
                                     |> tabularNums
                                     |> ink(if (isCur) T.primaryInk else T.ink),
                             ])
-                                |> minWidth(30.0)
-                                |> height(30.0)
+                                |> minWidth(pageBtnH)
+                                |> height(pageBtnH)
                                 |> padXY(8.0, 0.0)
                                 |> alignMid
                                 |> justifyMid

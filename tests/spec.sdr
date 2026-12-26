@@ -44,6 +44,7 @@ use carafe.tester.{
     testerImageCount, testerActiveLayerCount, testerBaseRepaintCount
 }
 use carafe.hmr.{hmrReset, hmrSaveSnapshot, hmrLoadSnapshot}
+use carafe.viewport.{Compact, Regular, Expanded}
 
 use carafe_ui.theme.{
     Theme, ThemeScale, ScaleCompact, ScaleTouch,
@@ -51,6 +52,8 @@ use carafe_ui.theme.{
     RowStyle, RowHairline, RowNone, RowInset,
     FieldStyle, FieldPlain, FieldSubtle, FieldOutlined, FieldUnderline,
     defaultThemeLight, defaultThemeDark, themeFor, themeFrom, themeMetricsFor,
+    themeScaleBucketForSizeClass, touchTargetMinPx, controlScaleValid,
+    themeScaleForSizeClass, themeScaleForWidth,
     theme, setDarkTheme, themeScale, setThemeScale,
     withThemeScale, withTabStyle, withRowStyle, withFieldStyle, withButtonBorder, withFloating,
     provideTheme, provideThemeEnv, withTheme, domainTok, T
@@ -2389,6 +2392,75 @@ def testWave4IconsAndA11yThemes(): Void = {
     printLn("[PASS] carafe_ui.wave4 (174 icons, WCAG AAA HC themes, reducedMotion linkage)")
 }
 
+def testMobileTouchSizing(): Void = {
+    let cm = themeMetricsFor(ScaleCompact);
+    let tm = themeMetricsFor(ScaleTouch);
+    // Desktop remains crisp Linear Desktop
+    assert(absFloat(cm.controlSmH - 26.0) < 0.01);
+    assert(absFloat(cm.controlMdH - 30.0) < 0.01);
+    assert(absFloat(cm.controlLgH - 34.0) < 0.01);
+    assert(absFloat(cm.iconBtnMin - 26.0) < 0.01);
+    // Mobile Touch aligns with Linear Mobile / iOS HIG
+    assert(absFloat(tm.controlSmH - 34.0) < 0.01);
+    assert(absFloat(tm.controlMdH - 40.0) < 0.01);
+    assert(absFloat(tm.controlLgH - 44.0) < 0.01);
+    assert(absFloat(tm.iconBtnMin - 40.0) < 0.01);
+    assert(absFloat(tm.menuItemH - 44.0) < 0.01);
+    assert(absFloat(tm.tabH - 42.0) < 0.01);
+    assert(absFloat(tm.fieldH - 42.0) < 0.01);
+    assert(absFloat(tm.rowMinH - 52.0) < 0.01);
+    assert(absFloat(tm.radiusMd - 8.0) < 0.01);
+    // Verified kernels
+    assert(themeScaleBucketForSizeClass(0) == 1);
+    assert(themeScaleBucketForSizeClass(1) == 0);
+    assert(themeScaleBucketForSizeClass(2) == 0);
+    assert(touchTargetMinPx(34, 40) == 40);
+    assert(touchTargetMinPx(44, 40) == 44);
+    assert(controlScaleValid(34, 40, 44, 40, 34, 40));
+    assert(!controlScaleValid(26, 30, 34, 26, 34, 40));
+    assert(themeScaleForSizeClass(Compact) == ScaleTouch);
+    assert(themeScaleForSizeClass(Regular) == ScaleCompact);
+    assert(themeScaleForSizeClass(Expanded) == ScaleCompact);
+    assert(themeScaleForWidth(390.0) == ScaleTouch);
+    assert(themeScaleForWidth(1440.0) == ScaleCompact);
+
+    // Live layout height assertions under ScaleTouch vs ScaleCompact
+    let fldSig = signal("");
+    let segSig = signal(0);
+    let chkSig = signal(false);
+    let togSig = signal(false);
+    let stepSig = signal(1);
+    let touchTh = themeFor(true, ScaleTouch);
+    let t = testerNewDsl(390.0, 640.0, () -> provideThemeEnv(touchTh, () ->
+        carafe.dsl.col([
+            intoView(button("Sm", () -> ()) |> sm) |> testId("mt-btn-sm"),
+            intoView(button("Md", () -> ()) |> md) |> testId("mt-btn-md"),
+            intoView(button("Lg", () -> ()) |> lg) |> testId("mt-btn-lg"),
+            intoView(iconButton(iconClose(), () -> ()) |> sm) |> testId("mt-icon-sm"),
+            intoView(iconButton(iconClose(), () -> ()) |> md) |> testId("mt-icon-md"),
+            intoView(iconButton(iconClose(), () -> ()) |> lg) |> testId("mt-icon-lg"),
+            intoView(textField(fldSig, "Search")) |> testId("mt-field"),
+            segmented([("A", 0), ("B", 1)], segSig) |> testId("mt-seg"),
+            checkbox("Opt", chkSig) |> testId("mt-chk"),
+            toggle("Flag", togSig) |> testId("mt-tog"),
+            stepperInt(stepSig, 0, 10, 1) |> testId("mt-step"),
+        ]) |> fillW |> gap(6.0)
+    ));
+    let _ = testerStep(t);
+    assert(absFloat((testerBounds(t, "mt-btn-sm")).h - 34.0) < 0.5);
+    assert(absFloat((testerBounds(t, "mt-btn-md")).h - 40.0) < 0.5);
+    assert(absFloat((testerBounds(t, "mt-btn-lg")).h - 44.0) < 0.5);
+    assert((testerBounds(t, "mt-icon-sm")).h >= 39.9 && (testerBounds(t, "mt-icon-sm")).w >= 39.9);
+    assert((testerBounds(t, "mt-icon-md")).h >= 39.9 && (testerBounds(t, "mt-icon-md")).w >= 39.9);
+    assert((testerBounds(t, "mt-icon-lg")).h >= 43.9 && (testerBounds(t, "mt-icon-lg")).w >= 43.9);
+    assert((testerBounds(t, "mt-field")).h >= 41.9);
+    assert((testerBounds(t, "mt-seg")).h >= 39.9);
+    assert((testerBounds(t, "mt-chk")).h >= 39.9);
+    assert((testerBounds(t, "mt-tog")).h >= 43.9);
+    assert((testerBounds(t, "mt-step")).h >= 39.9);
+    printLn("[PASS] carafe_ui.mobile_touch_sizing (Linear Mobile 34/40/44 + 40px icon hit targets + verified kernels)")
+}
+
 def main(): Void = {
     testGenericTabsAndForm();
     testVectorIcons();
@@ -2409,5 +2481,6 @@ def main(): Void = {
     testWave3CommandPalette();
     testWave3StructureWidgets();
     testWave4IconsAndA11yThemes();
+    testMobileTouchSizing();
     printLn("ALL carafe_ui tests passed.")
 }

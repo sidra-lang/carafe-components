@@ -19,12 +19,12 @@ use carafe.tree.{TreeNode, nodeEnsureOwner, setNodeFocusable, setTreeFocusedId, 
 use carafe.dsl.{Build, Emit, emit, buildList, empty, col, row, spacer, text, when, switchView}
 use carafe.view.{
     View, FocusController, focusController, focusInput,
-    fillW, growW, width, height, minWidth, pad, padXY, padTRBL, gap, alignMid, alignStretch,
+    fillW, growW, width, height, minWidth, minHeight, pad, padXY, padTRBL, gap, alignMid, alignStretch,
     justifyMid, bg, hoverBg, border, borderTRBL, radius, opacity,
     size, weight, bold, mono, tabularNums, maxLines, ink, cursor, ariaLabel,
     onClick, onKey, testId
 }
-use carafe_ui.theme.{T, FieldStyle, theme, tok}
+use carafe_ui.theme.{T, FieldStyle, theme, tok, isTouchScale}
 use carafe_ui.icon.{iconEye, iconEyeOff}
 use carafe_ui.a11y.{ariaRole, ariaInvalid, focusVisibleRing}
 use carafe_ui.ui.{
@@ -105,11 +105,12 @@ pub def (Choice a, Eq a) => tabs(active: Signal a): View / {Build, Env} = {
                 Some(tabVal) -> emit(
                     row([
                         text(name)
-                            |> size(13.5)
+                            |> size(tok(th -> if (isTouchScale(th)) th.typography.fontMd else 13.5))
                             |> weight(600)
                             |> ink(() -> if (get(active) == tabVal) theme().accent else theme().inkMuted),
                     ])
-                        |> padXY(14.0, 9.0)
+                        |> minHeight(T.tabH)
+                        |> padXY(14.0, 6.0)
                         |> alignMid
                         |> justifyMid
                         |> bg(() -> if (get(active) == tabVal) theme().surface else transparent())
@@ -312,19 +313,19 @@ def renderFieldRow(label: String, initial: FormVal, onCommit: FormVal -> Void): 
         let s = signal(n);
         effect(() -> onCommit(FvInt(get(s))));
         row([
-            text(label) |> size(13.5) |> ink(T.ink),
+            text(label) |> size(tok(th -> if (isTouchScale(th)) th.typography.fontMd else 13.5)) |> ink(T.ink),
             spacer(),
             stepperInt(s, -9999, 9999, 1),
-        ]) |> fillW |> alignMid |> gap(10.0) |> testId("form:" + label)
+        ]) |> fillW |> minHeight(tok(th -> if (isTouchScale(th)) 44.0 else 0.0)) |> alignMid |> gap(10.0) |> testId("form:" + label)
     },
     FvFloat(f) -> {
         let s = signal(f);
         effect(() -> onCommit(FvFloat(get(s))));
         row([
-            text(label) |> size(13.5) |> ink(T.ink),
+            text(label) |> size(tok(th -> if (isTouchScale(th)) th.typography.fontMd else 13.5)) |> ink(T.ink),
             spacer(),
             stepperFloat(s, 8.0, 48.0, 1.0),
-        ]) |> fillW |> alignMid |> gap(10.0) |> testId("form:" + label)
+        ]) |> fillW |> minHeight(tok(th -> if (isTouchScale(th)) 44.0 else 0.0)) |> alignMid |> gap(10.0) |> testId("form:" + label)
     },
     FvStr(strVal) -> {
         let s = signal(strVal);
@@ -342,10 +343,10 @@ def renderFieldRow(label: String, initial: FormVal, onCommit: FormVal -> Void): 
             vecPush(pairs, (ch, ch))
         };
         row([
-            text(label) |> size(13.5) |> ink(T.ink),
+            text(label) |> size(tok(th -> if (isTouchScale(th)) th.typography.fontMd else 13.5)) |> ink(T.ink),
             spacer(),
             segmented(vecToList(pairs), s),
-        ]) |> fillW |> alignMid |> gap(10.0) |> testId("form:" + label)
+        ]) |> fillW |> minHeight(tok(th -> if (isTouchScale(th)) 44.0 else 0.0)) |> alignMid |> gap(10.0) |> testId("form:" + label)
     },
     FvObj(subFields) -> {
         let curObj = cell subFields;
@@ -940,8 +941,8 @@ instance IntoView OTPInputSpec {
                         |> tabularNums
                         |> ink(T.ink),
                 ])
-                    |> width(40.0)
-                    |> height(46.0)
+                    |> width(tok(th -> if (isTouchScale(th)) 44.0 else 40.0))
+                    |> height(tok(th -> if (isTouchScale(th)) 50.0 else 46.0))
                     |> alignMid
                     |> justifyMid
                     |> bg(T.surface)

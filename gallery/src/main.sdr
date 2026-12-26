@@ -32,7 +32,7 @@ use carafe.{
     copyText
 }
 use carafe.text.{TextSpan, spanPlain, spanColor}
-use carafe.viewport.{Compact, currentViewportSignal}
+use carafe.viewport.{SizeClass, Compact, currentViewportSignal}
 use carafe.geom.{CursorPointer, maxFloat, minFloat}
 use carafe.reactive.{Env}
 use carafe.tree.{TreeNode, NodeIcon, nodeIcon, nodeEnsureOwner, setNodeIcon, markNodePaintDirty}
@@ -55,6 +55,7 @@ use carafe_ui.{
     T, Token, ScaleCompact, ScaleTouch, FieldOutlined,
     setDarkTheme, setHighContrast, setThemeReducedMotion, setThemeScale,
     highContrastSignal, reducedMotionSignal, themeScaleSignal,
+    isTouchScale, themeScaleForSizeClass, useTheme,
     tok,
     IconSpec, allBuiltinIcons,
     iconSparkles, iconLayers, iconBell, iconSliders, iconTable, iconBarChart, iconFileText, iconLayoutGrid,
@@ -64,7 +65,7 @@ use carafe_ui.{
     iconCheckCircle, iconShieldCheck, iconTerminal, iconMoreHorizontal, iconChevronRight,
     iconClock, iconAlertTriangle, iconFlag, iconActivity,
     intoView, primary, subtle, ghost, danger, sm, md, lg, disabledVal, loadingVal, ariaLabelOf,
-    button, btnIcon, iconButton, iconButtonDyn, textField, searchField, multiline, autoGrow, fieldStyle, fieldMono, fieldMinH, fieldMaxH,
+    button, buttonDyn, btnIcon, iconButton, iconButtonDyn, textField, searchField, multiline, autoGrow, fieldStyle, fieldMono, fieldMinH, fieldMaxH,
     listRow, subtitle, rowDivider, rowPress,
     tabItem, segmentedTabs, disclosure, emptyState, emptySubtitle, emptyIcon,
     badge, badgeAccent, badgeSuccess, badgeDanger,
@@ -559,8 +560,10 @@ data GalleryState {
     darkMode: Signal Bool,
     // Mini-Workspace state
     miniIssues: Signal (List MiniIssue),
+    miniRev: Signal Int,
     miniFilter: Signal String,
     miniSelectedId: Signal (Option String),
+    lastSizeClass: Cell (Option SizeClass),
     // Core control demos
     checkA: Signal Bool,
     checkB: Signal Bool,
@@ -627,8 +630,10 @@ def makeGalleryState(): GalleryState = GalleryState {
     toastCtrl: toastController(),
     darkMode: signal(true),
     miniIssues: signal(initialMiniIssues()),
+    miniRev: signal(0),
     miniFilter: signal("all"),
     miniSelectedId: signal(Some("SDR-136")),
+    lastSizeClass: cell None,
     checkA: signal(true),
     checkB: signal(false),
     toggleA: signal(true),
@@ -847,29 +852,28 @@ def workbenchCard(
     let stagePadX = if (isMobile) 14.0 else 28.0;
     let stagePadY = if (isMobile) 18.0 else 28.0;
     let hasCode = strLen(snippet) > 0;
+    let copyBtn = iconButton(iconCopy(), () -> {
+        copyText(snippet);
+        notify(st, "Copied snippet")
+    }) |> ghost |> ariaLabelOf("Copy code snippet");
     let headerBar = row([
         col([
             row([
-                text(title) |> maxLines(1) |> size(13.0) |> weight(600) |> ink(T.ink),
+                text(title) |> maxLines(1) |> size(if (isMobile) 14.5 else 13.0) |> weight(600) |> ink(T.ink),
                 if (!isMobile && strLen(modulePath) > 0)
                     text(modulePath) |> maxLines(1) |> mono |> size(10.5) |> ink(T.inkSubtle)
                 else empty(),
             ]) |> gap(8.0) |> alignMid,
             when(() -> strLen(desc) > 0, () ->
-                text(desc) |> fillW |> wrap |> size(12.0) |> lineHeight(1.45) |> ink(T.inkMuted)
+                text(desc) |> fillW |> wrap |> size(if (isMobile) 13.0 else 12.0) |> lineHeight(1.45) |> ink(T.inkMuted)
             ),
         ]) |> growW(1.0) |> minWidth(0.0) |> gap(2.0) |> alignStretch,
         if (hasCode)
-            intoView(
-                iconButton(iconCopy(), () -> {
-                    copyText(snippet);
-                    notify(st, "Copied snippet")
-                }) |> ghost |> sm |> ariaLabelOf("Copy code snippet")
-            )
+            intoView(if (isMobile) (copyBtn |> md) else (copyBtn |> sm))
         else empty(),
     ])
         |> fillW
-        |> padXY(if (isMobile) 14.0 else 16.0, 11.0)
+        |> padXY(if (isMobile) 14.0 else 16.0, if (isMobile) 12.0 else 11.0)
         |> gap(10.0)
         |> alignMid
         |> bg(tok(th -> if (th.isDark) hex(0x111215) else hex(0xFFFFFF)))
@@ -958,6 +962,17 @@ def labelPill(lbl: String): View / {Build, Env} = {
         |> radius(999.0)
 }
 
+data MiniListKey {
+    flt: String,
+    sel: Option String,
+    rev: Int,
+} : Eq
+
+data MiniInspectorKey {
+    sel: Option String,
+    rev: Int,
+} : Eq
+
 def cycleMiniIssueStatus(st: GalleryState, issueId: String): Void = {
     update(st.miniIssues, xs -> buildList(() -> {
         for it in xs {
@@ -969,7 +984,8 @@ def cycleMiniIssueStatus(st: GalleryState, issueId: String): Void = {
                 emit(it)
             }
         }
-    }))
+    }));
+    update(st.miniRev, r -> r + 1)
 }
 
 def setMiniIssueStatus(st: GalleryState, issueId: String, ns: IssueStatus): Void = {
@@ -982,6 +998,7 @@ def setMiniIssueStatus(st: GalleryState, issueId: String, ns: IssueStatus): Void
             }
         }
     }));
+    update(st.miniRev, r -> r + 1);
     notify(st, issueId + " → " + issueStatusLabel(ns))
 }
 
@@ -994,10 +1011,10 @@ def renderMiniWorkspace(st: GalleryState, isMobile: Bool, availW: Float): View /
             emptyBox() |> width(8.0) |> height(8.0) |> radius(999.0) |> bg(tok(th -> if (th.isDark) rgba(255, 255, 255, 34) else rgba(0, 0, 0, 26))),
         ]) |> gap(5.0) |> alignMid,
         row([
-            dslIcon(iconSparkles(), 12.5) |> ink(T.accent),
-            text("carafe") |> size(11.5) |> weight(600) |> ink(T.ink),
-            text("/") |> size(11.5) |> ink(T.inkSubtle),
-            text("Issues") |> size(11.5) |> weight(500) |> ink(T.inkMuted),
+            dslIcon(iconSparkles(), if (isMobile) 14.5 else 12.5) |> ink(T.accent),
+            text("carafe") |> size(if (isMobile) 13.5 else 11.5) |> weight(600) |> ink(T.ink),
+            text("/") |> size(if (isMobile) 13.5 else 11.5) |> ink(T.inkSubtle),
+            text("Issues") |> size(if (isMobile) 13.5 else 11.5) |> weight(500) |> ink(T.inkMuted),
         ]) |> gap(5.0) |> alignMid,
         spacer(),
         if (!isMobile)
@@ -1009,7 +1026,7 @@ def renderMiniWorkspace(st: GalleryState, isMobile: Bool, availW: Float): View /
         else empty(),
     ])
         |> fillW
-        |> height(36.0)
+        |> height(if (isMobile) 44.0 else 36.0)
         |> padXY(14.0, 0.0)
         |> gap(12.0)
         |> alignMid
@@ -1035,10 +1052,14 @@ def renderMiniWorkspace(st: GalleryState, isMobile: Bool, availW: Float): View /
         |> bg(T.surfaceSubtle)
         |> borderTRBL(0.0, 0.0, 1.0, 0.0, T.lineSubtle);
 
-    let listCol = switchView(() -> (get(st.miniFilter), get(st.miniSelectedId)), _ -> {
-        let issues = get(st.miniIssues);
-        let flt = get(st.miniFilter);
-        let sel = get(st.miniSelectedId);
+    let listCol = switchView(() -> MiniListKey {
+        flt: get(st.miniFilter),
+        sel: get(st.miniSelectedId),
+        rev: get(st.miniRev),
+    }, lk -> {
+        let issues = peek(st.miniIssues);
+        let flt = lk.flt;
+        let sel = lk.sel;
         let filtered = buildList(() -> {
             for it in issues {
                 let keep = if (flt == "active") it.status != StDone
@@ -1054,22 +1075,25 @@ def renderMiniWorkspace(st: GalleryState, isMobile: Bool, availW: Float): View /
                 let rowV = row([
                     priorityIcon(it.priority),
                     row([statusCircle(it.status)])
-                        |> width(22.0) |> height(22.0) |> alignMid |> justifyMid
-                        |> radius(4.0)
+                        |> width(if (isMobile) 32.0 else 22.0)
+                        |> height(if (isMobile) 32.0 else 22.0)
+                        |> alignMid |> justifyMid
+                        |> radius(6.0)
                         |> hoverBg(T.surfaceActive)
                         |> cursor(CursorPointer)
                         |> ariaLabel("Cycle status for " + rowId)
                         |> onClick(() -> cycleMiniIssueStatus(st, rowId)),
-                    text(it.id) |> maxLines(1) |> mono |> size(11.0) |> ink(T.inkSubtle),
-                    text(it.title) |> growW(1.0) |> minWidth(0.0) |> maxLines(1) |> size(12.5)
+                    text(it.id) |> maxLines(1) |> mono |> size(if (isMobile) 12.0 else 11.0) |> ink(T.inkSubtle),
+                    text(it.title) |> growW(1.0) |> minWidth(0.0) |> maxLines(1)
+                        |> size(if (isMobile) 14.5 else 12.5)
                         |> weight(if (isSel) 600 else 500)
                         |> ink(if (it.status == StDone) T.inkMuted else T.ink),
                     if (!isMobile) labelPill(it.label) else empty(),
                 ])
                     |> fillW
-                    |> height(40.0)
-                    |> padXY(12.0, 0.0)
-                    |> gap(8.0)
+                    |> height(if (isMobile) 52.0 else 40.0)
+                    |> padXY(if (isMobile) 12.0 else 12.0, 0.0)
+                    |> gap(if (isMobile) 9.0 else 8.0)
                     |> alignMid
                     |> bg(tok(th -> if (isSel) (if (th.isDark) hex(0x1B1C20) else hex(0xF0F1F6)) else transparent()))
                     |> hoverBg(T.surfaceHover)
@@ -1080,68 +1104,79 @@ def renderMiniWorkspace(st: GalleryState, isMobile: Bool, availW: Float): View /
             }
         });
         if (listLen(rows) == 0) {
-            col([text("No issues in this view") |> size(12.0) |> ink(T.inkSubtle)])
+            col([text("No issues in this view") |> size(if (isMobile) 14.0 else 12.0) |> ink(T.inkSubtle)])
                 |> fillW |> pad(28.0) |> alignMid |> justifyMid
         } else {
             col(rows) |> fillW |> alignStretch
         }
     }) |> fillW;
 
-    let inspector = switchView(() -> get(st.miniSelectedId), selOpt -> match selOpt {
+    let inspector = switchView(() -> MiniInspectorKey {
+        sel: get(st.miniSelectedId),
+        rev: get(st.miniRev),
+    }, ik -> match ik.sel {
         None -> empty(),
         Some(sid) -> {
-            let issues = get(st.miniIssues);
+            let issues = peek(st.miniIssues);
             let found: Cell (Option MiniIssue) = cell None;
             for it in issues {
                 if (it.id == sid) { found <- Some(it) }
             };
             match @found {
                 None -> empty(),
-                Some(it) ->
+                Some(it) -> {
+                    let closeInsp = iconButton(iconClose(), () -> st.miniSelectedId := None) |> ghost |> ariaLabelOf("Close inspector");
+                    let todoBtn = button("Todo", () -> setMiniIssueStatus(st, it.id, StTodo));
+                    let activeBtn = button("Active", () -> setMiniIssueStatus(st, it.id, StInProgress));
+                    let doneBtn = button("Done", () -> setMiniIssueStatus(st, it.id, StDone));
+                    let todoV = if (it.status == StTodo) (todoBtn |> primary) else (todoBtn |> subtle);
+                    let activeV = if (it.status == StInProgress) (activeBtn |> primary) else (activeBtn |> subtle);
+                    let doneV = if (it.status == StDone) (doneBtn |> primary) else (doneBtn |> subtle);
                     col([
                         row([
-                            text(it.id) |> mono |> size(11.0) |> weight(600) |> ink(T.inkSubtle),
+                            text(it.id) |> mono |> size(if (isMobile) 12.5 else 11.0) |> weight(600) |> ink(T.inkSubtle),
                             spacer(),
-                            intoView(iconButton(iconClose(), () -> st.miniSelectedId := None) |> ghost |> sm |> ariaLabelOf("Close inspector")),
+                            intoView(if (isMobile) (closeInsp |> md) else (closeInsp |> sm)),
                         ]) |> fillW |> alignMid,
-                        text(it.title) |> fillW |> wrap |> size(13.5) |> weight(600) |> lineHeight(1.38) |> ink(T.ink),
-                        text(it.desc) |> fillW |> wrap |> size(12.0) |> lineHeight(1.5) |> ink(T.inkMuted),
+                        text(it.title) |> fillW |> wrap |> size(if (isMobile) 16.0 else 13.5) |> weight(600) |> lineHeight(1.38) |> ink(T.ink),
+                        text(it.desc) |> fillW |> wrap |> size(if (isMobile) 14.0 else 12.0) |> lineHeight(1.5) |> ink(T.inkMuted),
                         divider(),
                         row([
-                            text("Status") |> size(11.0) |> ink(T.inkSubtle),
+                            text("Status") |> size(if (isMobile) 13.0 else 11.0) |> ink(T.inkSubtle),
                             spacer(),
                             labelPill(issueStatusLabel(it.status)),
                         ]) |> fillW |> alignMid,
                         row([
-                            text("Priority") |> size(11.0) |> ink(T.inkSubtle),
+                            text("Priority") |> size(if (isMobile) 13.0 else 11.0) |> ink(T.inkSubtle),
                             spacer(),
-                            row([priorityIcon(it.priority), text(it.priority) |> size(11.5) |> ink(T.ink)]) |> gap(5.0) |> alignMid,
+                            row([priorityIcon(it.priority), text(it.priority) |> size(if (isMobile) 13.5 else 11.5) |> ink(T.ink)]) |> gap(5.0) |> alignMid,
                         ]) |> fillW |> alignMid,
                         row([
-                            text("Module") |> size(11.0) |> ink(T.inkSubtle),
+                            text("Module") |> size(if (isMobile) 13.0 else 11.0) |> ink(T.inkSubtle),
                             spacer(),
-                            text(it.modulePath) |> maxLines(1) |> mono |> size(10.5) |> ink(T.inkMuted),
+                            text(it.modulePath) |> maxLines(1) |> mono |> size(if (isMobile) 12.0 else 10.5) |> ink(T.inkMuted),
                         ]) |> fillW |> gap(8.0) |> alignMid,
                         row([
-                            text("Owner") |> size(11.0) |> ink(T.inkSubtle),
+                            text("Owner") |> size(if (isMobile) 13.0 else 11.0) |> ink(T.inkSubtle),
                             spacer(),
                             row([
                                 intoView(avatar(it.assignee) |> avatarSm),
-                                text(it.assignee) |> size(11.5) |> ink(T.ink),
+                                text(it.assignee) |> size(if (isMobile) 13.5 else 11.5) |> ink(T.ink),
                             ]) |> gap(6.0) |> alignMid,
                         ]) |> fillW |> alignMid,
                         row([
-                            intoView(button("Todo", () -> setMiniIssueStatus(st, it.id, StTodo)) |> sm |> ghost),
-                            intoView(button("Active", () -> setMiniIssueStatus(st, it.id, StInProgress)) |> sm |> subtle),
-                            intoView(button("Done", () -> setMiniIssueStatus(st, it.id, StDone)) |> sm |> primary),
-                        ]) |> fillW |> gap(6.0) |> padTRBL(4.0, 0.0, 0.0, 0.0),
+                            intoView(if (isMobile) (todoV |> md) else (todoV |> sm)),
+                            intoView(if (isMobile) (activeV |> md) else (activeV |> sm)),
+                            intoView(if (isMobile) (doneV |> md) else (doneV |> sm)),
+                        ]) |> fillW |> gap(8.0) |> padTRBL(6.0, 0.0, 0.0, 0.0),
                     ])
                         |> fillW
-                        |> pad(14.0)
-                        |> gap(10.0)
+                        |> pad(if (isMobile) 16.0 else 14.0)
+                        |> gap(if (isMobile) 12.0 else 10.0)
                         |> alignStretch
                         |> bg(tok(th -> if (th.isDark) hex(0x101114) else hex(0xFAFAFB)))
                         |> borderTRBL(if (sideDrawerOk) 0.0 else 1.0, 0.0, 0.0, if (sideDrawerOk) 1.0 else 0.0, T.lineSubtle)
+                }
             }
         },
     });
@@ -1194,9 +1229,9 @@ def renderOverview(st: GalleryState, isMobile: Bool, availW: Float, stageW: Floa
             |> lineHeight(1.55)
             |> ink(T.inkMuted),
         wrapRow([
-            (150.0, intoView(button("Explore Components", () -> st.activeSec := SecTokens) |> primary |> lg)),
-            (142.0, intoView(button("Browse 174 Icons", () -> st.activeSec := SecIcons) |> subtle |> lg)),
-        ], availW, 8.0),
+            (if (isMobile) 210.0 else 150.0, intoView(button("Explore Components", () -> st.activeSec := SecTokens) |> primary |> lg)),
+            (if (isMobile) 186.0 else 142.0, intoView(button("Browse 174 Icons", () -> st.activeSec := SecIcons) |> subtle |> lg)),
+        ], availW, if (isMobile) 10.0 else 8.0),
         wrapRow([
             (116.0, text("35+ components") |> size(11.5) |> mono |> ink(T.inkSubtle)),
             (84.0, text("174 icons") |> size(11.5) |> mono |> ink(T.inkSubtle)),
@@ -1222,9 +1257,9 @@ def renderOverview(st: GalleryState, isMobile: Bool, availW: Float, stageW: Floa
             "use carafe_ui.{T, button, primary, sm, kbd, iconPlus, intoView}\n\nlet save = button(\"New Issue\", onCreate)\n    |> primary |> sm |> btnIcon(iconPlus()) |> intoView\nlet hint = row([kbd(\"⌘\"), kbd(\"K\")]) |> gap(4.0)",
             isMobile,
             wrapRowCentered([
-                (108.0, intoView(button("New Issue", () -> notify(st, "Created SDR-143")) |> primary |> sm |> btnIcon(iconPlus()))),
-                (82.0, intoView(button("Cancel", () -> notify(st, "Cancelled")) |> subtle |> sm)),
-                (70.0, intoView(button("Share", () -> notify(st, "Link copied")) |> ghost |> sm)),
+                (if (isMobile) 142.0 else 108.0, intoView(button("New Issue", () -> notify(st, "Created SDR-143")) |> primary |> sm |> btnIcon(iconPlus()))),
+                (if (isMobile) 98.0 else 82.0, intoView(button("Cancel", () -> notify(st, "Cancelled")) |> subtle |> sm)),
+                (if (isMobile) 84.0 else 70.0, intoView(button("Share", () -> notify(st, "Link copied")) |> ghost |> sm)),
                 (64.0, row([kbd("⌘"), kbd("K")]) |> gap(4.0) |> alignMid),
             ], stageW, 10.0)
         ),
@@ -1302,28 +1337,31 @@ def renderTokens(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build
             st,
             "Buttons, Keycaps & Badges",
             "carafe_ui.ui",
-            "Micro jewel-like proportions (sm 26px / md 30px / lg 34px, 6px radius), 1px cold-white hairlines, and crisp kbd caps.",
+            if (isMobile)
+                "Touch-sized Linear Mobile proportions (sm 34px / md 40px / lg 44px, 8px radius) with 40px icon hit targets."
+            else
+                "Micro jewel-like proportions (sm 26px / md 30px / lg 34px, 6px radius), 1px cold-white hairlines, and crisp kbd caps.",
             "button(\"Create\", onAdd) |> primary |> sm |> btnIcon(iconPlus()) |> intoView\nbutton(\"Filter\", onFilter) |> subtle |> sm |> intoView\nrow([kbd(\"⌘\"), kbd(\"K\")]) |> gap(4.0)",
             isMobile,
             col([
                 wrapRowCentered([
-                    (82.0, intoView(button("Primary", () -> notify(st, "Primary")) |> primary)),
-                    (74.0, intoView(button("Subtle", () -> notify(st, "Subtle")) |> subtle)),
-                    (66.0, intoView(button("Ghost", () -> notify(st, "Ghost")) |> ghost)),
-                    (76.0, intoView(button("Danger", () -> notify(st, "Danger")) |> danger)),
-                    (82.0, intoView(button("Disabled", () -> ()) |> subtle |> disabledVal(true))),
-                    (84.0, intoView(button("Saving", () -> ()) |> subtle |> loadingVal(true))),
-                ], stageW, 8.0),
+                    (if (isMobile) 104.0 else 82.0, intoView(button("Primary", () -> notify(st, "Primary")) |> primary)),
+                    (if (isMobile) 92.0 else 74.0, intoView(button("Subtle", () -> notify(st, "Subtle")) |> subtle)),
+                    (if (isMobile) 84.0 else 66.0, intoView(button("Ghost", () -> notify(st, "Ghost")) |> ghost)),
+                    (if (isMobile) 96.0 else 76.0, intoView(button("Danger", () -> notify(st, "Danger")) |> danger)),
+                    (if (isMobile) 106.0 else 82.0, intoView(button("Disabled", () -> ()) |> subtle |> disabledVal(true))),
+                    (if (isMobile) 104.0 else 84.0, intoView(button("Saving", () -> ()) |> subtle |> loadingVal(true))),
+                ], stageW, if (isMobile) 10.0 else 8.0),
                 divider(),
                 wrapRowCentered([
-                    (58.0, intoView(button("Sm 26", () -> ()) |> primary |> sm)),
-                    (64.0, intoView(button("Md 30", () -> ()) |> primary |> md)),
-                    (66.0, intoView(button("Lg 34", () -> ()) |> primary |> lg)),
-                    (30.0, intoView(iconButton(iconPlus(), () -> notify(st, "+")) |> subtle |> sm |> ariaLabelOf("Add"))),
+                    (if (isMobile) 82.0 else 58.0, intoView(buttonDyn(() -> if (isTouchScale(useTheme())) "Sm 34" else "Sm 26", () -> ()) |> primary |> sm)),
+                    (if (isMobile) 88.0 else 64.0, intoView(buttonDyn(() -> if (isTouchScale(useTheme())) "Md 40" else "Md 30", () -> ()) |> primary |> md)),
+                    (if (isMobile) 92.0 else 66.0, intoView(buttonDyn(() -> if (isTouchScale(useTheme())) "Lg 44" else "Lg 34", () -> ()) |> primary |> lg)),
+                    (if (isMobile) 42.0 else 30.0, intoView(iconButton(iconPlus(), () -> notify(st, "+")) |> subtle |> (if (isMobile) md else sm) |> ariaLabelOf("Add"))),
                     (58.0, row([kbd("⌘"), kbd("K")]) |> gap(3.0) |> alignMid),
                     (38.0, kbd("Esc")),
                     (46.0, kbd("Enter")),
-                ], stageW, 8.0),
+                ], stageW, if (isMobile) 10.0 else 8.0),
                 wrapRowCentered([
                     (66.0, intoView(badge("Neutral"))),
                     (62.0, intoView(badge("Indigo") |> badgeAccent)),
@@ -1354,9 +1392,9 @@ def renderTokens(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build
                     (185.0, toggle("Auto-save snapshot", st.toggleB)),
                 ], stageW, 12.0),
                 wrapRow([
-                    (116.0, stepperInt(st.stepInt, 0, 20, 1)),
-                    (124.0, stepperFloat(st.stepFloat, 0.5, 5.0, 0.5)),
-                    (172.0, segmented([("Day", "day"), ("Week", "week"), ("Month", "month")], st.segVal)),
+                    (if (isMobile) 144.0 else 116.0, stepperInt(st.stepInt, 0, 20, 1)),
+                    (if (isMobile) 156.0 else 124.0, stepperFloat(st.stepFloat, 0.5, 5.0, 0.5)),
+                    (if (isMobile) 224.0 else 172.0, segmented([("Day", "day"), ("Week", "week"), ("Month", "month")], st.segVal)),
                 ], stageW, 10.0),
             ]) |> fillW |> gap(14.0) |> alignStretch
         ),
@@ -2133,54 +2171,58 @@ def renderIcons(st: GalleryState, isMobile: Bool, stageW: Float): View / {Build,
 }
 
 // ============================================================================
-// Grouped Linear Sidebar (228px) & Sleek 44px Top Bar + A11y Popover
+// Grouped Linear Sidebar (228px desktop / 292px mobile) & Top Bar (44px / 52px)
 // ============================================================================
 
-def navGroupHeader(title: String): View / {Build, Env} =
+def navGroupHeader(title: String, isMobile: Bool): View / {Build, Env} =
     row([
-        text(title) |> size(10.0) |> weight(600) |> ink(T.inkSubtle),
-    ]) |> fillW |> padTRBL(10.0, 10.0, 3.0, 10.0) |> alignMid
+        text(title) |> size(if (isMobile) 12.0 else 10.0) |> weight(600) |> ink(T.inkSubtle),
+    ]) |> fillW |> padTRBL(if (isMobile) 14.0 else 10.0, if (isMobile) 12.0 else 10.0, if (isMobile) 4.0 else 3.0, if (isMobile) 12.0 else 10.0) |> alignMid
 
-def navItem(st: GalleryState, s: GallerySection, active: GallerySection, closeDrawer: Bool): View / {Build, Env} = {
+def navItem(st: GalleryState, s: GallerySection, active: GallerySection, isMobile: Bool): View / {Build, Env} = {
     let isAct = active == s;
     let nb = sectionNavBadge(s);
     row([
-        dslIcon(sectionIcon(s), 13.5) |> ink(tok(th -> if (isAct) th.colors.accent else th.colors.inkSubtle)),
-        text(sectionTitle(s)) |> growW(1.0) |> minWidth(0.0) |> maxLines(1) |> size(12.0)
+        dslIcon(sectionIcon(s), if (isMobile) 18.0 else 13.5) |> ink(tok(th -> if (isAct) th.colors.accent else th.colors.inkSubtle)),
+        text(sectionTitle(s)) |> growW(1.0) |> minWidth(0.0) |> maxLines(1)
+            |> size(if (isMobile) 15.0 else 12.0)
             |> weight(if (isAct) 600 else 500)
             |> ink(tok(th -> if (isAct) th.colors.ink else th.colors.inkMuted)),
         when(() -> strLen(nb) > 0, () ->
-            text(nb) |> size(10.0) |> mono |> tabularNums |> ink(T.inkSubtle)
+            text(nb) |> size(if (isMobile) 12.0 else 10.0) |> mono |> tabularNums |> ink(T.inkSubtle)
         ),
     ])
         |> fillW
-        |> height(28.0)
-        |> padXY(9.0, 0.0)
-        |> gap(8.0)
+        |> height(if (isMobile) 44.0 else 28.0)
+        |> padXY(if (isMobile) 12.0 else 9.0, 0.0)
+        |> gap(if (isMobile) 12.0 else 8.0)
         |> alignMid
         |> bg(tok(th -> if (isAct) th.surfaces.surfaceSelected else transparent()))
         |> hoverBg(T.surfaceHover)
-        |> radius(6.0)
+        |> radius(if (isMobile) 8.0 else 6.0)
         |> cursor(CursorPointer)
         |> onClick(() -> {
             st.activeSec := s;
-            if (closeDrawer) { st.drawerOpen := false }
+            if (isMobile) { st.drawerOpen := false }
         })
 }
 
-def renderSidebarBody(st: GalleryState, closeDrawer: Bool): View / {Build, Env} =
+def renderSidebarBody(st: GalleryState, isMobile: Bool): View / {Build, Env} =
     col([
         row([
             row([
-                dslIcon(iconSparkles(), 13.0) |> ink(hex(0xFFFFFF)),
-            ]) |> width(22.0) |> height(22.0) |> alignMid |> justifyMid |> bg(T.accent) |> radius(5.0),
-            text("Carafe UI") |> size(13.0) |> weight(600) |> ink(T.ink),
+                dslIcon(iconSparkles(), if (isMobile) 15.5 else 13.0) |> ink(hex(0xFFFFFF)),
+            ]) |> width(if (isMobile) 26.0 else 22.0) |> height(if (isMobile) 26.0 else 22.0) |> alignMid |> justifyMid |> bg(T.accent) |> radius(if (isMobile) 6.0 else 5.0),
+            text("Carafe UI") |> size(if (isMobile) 16.0 else 13.0) |> weight(600) |> ink(T.ink),
             spacer(),
-            intoView(badge("v0.1")),
-        ]) |> fillW |> height(44.0) |> padXY(12.0, 0.0) |> gap(8.0) |> alignMid |> borderTRBL(0.0, 0.0, 1.0, 0.0, T.lineSubtle),
+            if (isMobile)
+                intoView(iconButton(iconClose(), () -> st.drawerOpen := false) |> ghost |> md |> ariaLabelOf("Close menu"))
+            else
+                intoView(badge("v0.1")),
+        ]) |> fillW |> height(if (isMobile) 52.0 else 44.0) |> padXY(if (isMobile) 12.0 else 12.0, 0.0) |> gap(if (isMobile) 10.0 else 8.0) |> alignMid |> borderTRBL(0.0, 0.0, 1.0, 0.0, T.lineSubtle),
         col([
             intoView(searchField(st.navQuery, "Filter…")),
-        ]) |> fillW |> padTRBL(10.0, 10.0, 4.0, 10.0),
+        ]) |> fillW |> padTRBL(if (isMobile) 12.0 else 10.0, if (isMobile) 12.0 else 10.0, if (isMobile) 6.0 else 4.0, if (isMobile) 12.0 else 10.0),
         scrollBox([
             switchView(() -> (get(st.navQuery), get(st.activeSec)), pair -> {
                 let (q, active) = pair;
@@ -2189,33 +2231,33 @@ def renderSidebarBody(st: GalleryState, closeDrawer: Bool): View / {Build, Env} 
                     let hits = buildList(() -> {
                         for s in allSections() {
                             if (selectContainsFold(sectionTitle(s), q)) {
-                                emit(navItem(st, s, active, closeDrawer))
+                                emit(navItem(st, s, active, isMobile))
                             }
                         }
                     });
-                    col(hits) |> fillW |> padXY(10.0, 6.0) |> gap(2.0) |> alignStretch
+                    col(hits) |> fillW |> padXY(if (isMobile) 12.0 else 10.0, 6.0) |> gap(if (isMobile) 3.0 else 2.0) |> alignStretch
                 } else {
                     col([
-                        navGroupHeader("OVERVIEW"),
-                        navItem(st, SecOverview, active, closeDrawer),
-                        navGroupHeader("FOUNDATION"),
-                        navItem(st, SecTokens, active, closeDrawer),
-                        navItem(st, SecIcons, active, closeDrawer),
-                        navGroupHeader("COMPONENTS"),
-                        navItem(st, SecOverlays, active, closeDrawer),
-                        navItem(st, SecFeedback, active, closeDrawer),
-                        navItem(st, SecForms, active, closeDrawer),
-                        navItem(st, SecData, active, closeDrawer),
-                        navItem(st, SecCharts, active, closeDrawer),
-                        navItem(st, SecMarkdown, active, closeDrawer),
-                    ]) |> fillW |> padXY(10.0, 4.0) |> gap(2.0) |> alignStretch
+                        navGroupHeader("OVERVIEW", isMobile),
+                        navItem(st, SecOverview, active, isMobile),
+                        navGroupHeader("FOUNDATION", isMobile),
+                        navItem(st, SecTokens, active, isMobile),
+                        navItem(st, SecIcons, active, isMobile),
+                        navGroupHeader("COMPONENTS", isMobile),
+                        navItem(st, SecOverlays, active, isMobile),
+                        navItem(st, SecFeedback, active, isMobile),
+                        navItem(st, SecForms, active, isMobile),
+                        navItem(st, SecData, active, isMobile),
+                        navItem(st, SecCharts, active, isMobile),
+                        navItem(st, SecMarkdown, active, isMobile),
+                    ]) |> fillW |> padXY(if (isMobile) 12.0 else 10.0, 4.0) |> gap(if (isMobile) 3.0 else 2.0) |> alignStretch
                 }
             }) |> fillW,
         ]) |> growH(1.0) |> fillW,
         row([
-            emptyBox() |> width(6.0) |> height(6.0) |> bg(T.success) |> radius(999.0),
-            text("100 Z3 proofs green") |> size(11.0) |> ink(T.inkSubtle),
-        ]) |> fillW |> height(36.0) |> padXY(14.0, 0.0) |> gap(7.0) |> alignMid |> borderTRBL(1.0, 0.0, 0.0, 0.0, T.lineSubtle),
+            emptyBox() |> width(7.0) |> height(7.0) |> bg(T.success) |> radius(999.0),
+            text("100 Z3 proofs green") |> size(if (isMobile) 12.5 else 11.0) |> ink(T.inkSubtle),
+        ]) |> fillW |> height(if (isMobile) 46.0 else 36.0) |> padXY(14.0, 0.0) |> gap(8.0) |> alignMid |> borderTRBL(1.0, 0.0, 0.0, 0.0, T.lineSubtle),
     ])
         |> fillH
         |> alignStretch
@@ -2256,15 +2298,15 @@ def buildPaletteItems(st: GalleryState): List carafe_ui.CommandItem = {
 
 def renderTopBar(st: GalleryState, isMobile: Bool): View / {Build, Env} = {
     let a11yAnchor = popoverAnchor();
-    let pSpec = PopoverSpec { ..popoverSpec(), panelWidth: 232.0, align: PopoverEnd, gapY: 6.0 };
+    let pSpec = PopoverSpec { ..popoverSpec(), panelWidth: if (isMobile) 256.0 else 232.0, align: PopoverEnd, gapY: 6.0 };
     row([
         if (isMobile)
-            intoView(iconButton(iconMenu(), () -> st.drawerOpen ~= (b -> !b)) |> ghost |> sm |> ariaLabelOf("Menu"))
+            intoView(iconButton(iconMenu(), () -> st.drawerOpen ~= (b -> !b)) |> ghost |> md |> ariaLabelOf("Menu"))
         else empty(),
         if (isMobile) {
             text(() -> sectionTitle(get(st.activeSec)))
                 |> growW(1.0) |> minWidth(0.0) |> maxLines(1)
-                |> size(13.0) |> weight(600) |> ink(T.ink)
+                |> size(16.0) |> weight(600) |> ink(T.ink)
         } else {
             row([
                 text("Carafe UI") |> size(12.0) |> ink(T.inkSubtle),
@@ -2274,9 +2316,9 @@ def renderTopBar(st: GalleryState, isMobile: Bool): View / {Build, Env} = {
         },
         if (isMobile) {
             row([
-                intoView(iconButton(iconSearch(), () -> st.paletteOpen := true) |> ghost |> sm |> ariaLabelOf("Search")),
-                intoView(iconButtonDyn(() -> if (get(st.darkMode)) iconSun() else iconMoon(), () -> toggleDark(st)) |> ghost |> sm |> ariaLabelOf("Toggle theme")),
-                intoView(iconButton(iconSliders(), () -> st.settingsOpen ~= (b -> !b)) |> ghost |> sm |> ariaLabelOf("Accessibility settings"))
+                intoView(iconButton(iconSearch(), () -> st.paletteOpen := true) |> ghost |> md |> ariaLabelOf("Search")),
+                intoView(iconButtonDyn(() -> if (get(st.darkMode)) iconSun() else iconMoon(), () -> toggleDark(st)) |> ghost |> md |> ariaLabelOf("Toggle theme")),
+                intoView(iconButton(iconSliders(), () -> st.settingsOpen ~= (b -> !b)) |> ghost |> md |> ariaLabelOf("Accessibility settings"))
                     |> bindAnchor(a11yAnchor),
             ]) |> gap(2.0) |> alignMid
         } else {
@@ -2308,27 +2350,30 @@ def renderTopBar(st: GalleryState, isMobile: Bool): View / {Build, Env} = {
         },
         popover(st.settingsOpen, a11yAnchor, pSpec, () -> st.settingsOpen := false, (_close, _prog) ->
             col([
-                text("DISPLAY & ACCESSIBILITY") |> size(10.0) |> weight(600) |> ink(T.inkSubtle),
+                text("DISPLAY & ACCESSIBILITY") |> size(if (isMobile) 11.5 else 10.0) |> weight(600) |> ink(T.inkSubtle),
                 divider(),
                 toggle("High Contrast (AAA)", highContrastSignal()),
                 toggle("Reduced Motion", reducedMotionSignal()),
                 row([
-                    text("Density") |> size(12.0) |> ink(T.ink),
+                    text("Density") |> size(if (isMobile) 14.5 else 12.0) |> ink(T.ink),
                     spacer(),
-                    intoView(button("Toggle", () -> toggleScale()) |> sm |> subtle),
+                    intoView(buttonDyn(() -> match get(themeScaleSignal()) {
+                        ScaleCompact -> "Compact",
+                        ScaleTouch -> "Touch",
+                    }, () -> toggleScale()) |> (if (isMobile) md else sm) |> subtle),
                 ]) |> fillW |> alignMid,
             ])
-                |> width(232.0)
-                |> pad(12.0)
+                |> width(if (isMobile) 256.0 else 232.0)
+                |> pad(if (isMobile) 14.0 else 12.0)
                 |> gap(10.0)
                 |> alignStretch
                 |> themeFloatingSurface
         ),
     ])
         |> fillW
-        |> height(44.0)
-        |> padXY(if (isMobile) 10.0 else 24.0, 0.0)
-        |> gap(8.0)
+        |> height(if (isMobile) 52.0 else 44.0)
+        |> padXY(if (isMobile) 8.0 else 24.0, 0.0)
+        |> gap(if (isMobile) 6.0 else 8.0)
         |> alignMid
         |> bg(T.surface)
         |> borderTRBL(0.0, 0.0, 1.0, 0.0, T.lineSubtle)
@@ -2347,8 +2392,18 @@ def buildGallery(): View / {Build, Env} = {
     let st = makeGalleryState();
     globalStateRef <- Some(st);
     let vpSig = currentViewportSignal();
+    let initSc = (peek(vpSig)).sizeClass;
+    st.lastSizeClass <- Some(initSc);
+    setThemeScale(themeScaleForSizeClass(initSc));
+    st.menuRadio := (match initSc { Compact -> "touch", _ -> "compact" });
     switchView(() -> (get(vpSig)).sizeClass, sc -> {
         let isMobile = match sc { Compact -> true, _ -> false };
+        if (@(st.lastSizeClass) != Some(sc)) {
+            st.lastSizeClass <- Some(sc);
+            let nextScale = themeScaleForSizeClass(sc);
+            setThemeScale(nextScale);
+            st.menuRadio := (match nextScale { ScaleTouch -> "touch", ScaleCompact -> "compact" })
+        };
         let outerPadY = if (isMobile) 20.0 else 32.0;
         let framePad = if (isMobile) 14.0 else 28.0;
         let vpW0 = maxFloat(320.0, (peek(vpSig)).width);
@@ -2399,11 +2454,11 @@ def buildGallery(): View / {Build, Env} = {
             stack([
                 mainCol,
                 when(st.drawerOpen, () ->
-                    stack([
-                        emptyBox() |> fill |> bg(T.scrim) |> onClick(() -> st.drawerOpen := false),
-                        row([renderSidebarBody(st, true) |> width(244.0)]) |> fillH |> alignStart,
+                    row([
+                        renderSidebarBody(st, true) |> width(292.0),
+                        emptyBox() |> growW(1.0) |> fillH |> bg(T.scrim) |> ariaLabel("Close menu") |> onClick(() -> st.drawerOpen := false),
                     ]) |> fill
-                ),
+                ) |> fill,
             ]) |> fill
         } else {
             row([
