@@ -37,6 +37,8 @@ use carafe.geom.{CursorPointer, maxFloat, minFloat}
 use carafe.reactive.{Env}
 use carafe.tree.{TreeNode, NodeIcon, nodeIcon, nodeEnsureOwner, setNodeIcon, markNodePaintDirty}
 use carafe.dsl.{Build, empty, emptyBox, spacer, col, row, stack, scrollBox, scrollBoxX, text, richText, when, switchView, buildList, emit}
+use carafe.anim.easeOut
+use carafe.motion.{transitionSpec, collapsibleReveal}
 use carafe.view.{
     View, withNode, withBuildScope, popoverAnchor, bindAnchor, PopoverStart, PopoverEnd,
     fill, fillW, fillH, growW, growH, width, height, minWidth,
@@ -52,7 +54,7 @@ use carafe.overlay.{
 }
 use carafe.host.envHost
 use carafe_ui.{
-    T, Token, ScaleCompact, ScaleTouch, FieldOutlined,
+    T, Token, ScaleCompact, ScaleTouch, FieldPlain, FieldOutlined,
     setDarkTheme, setHighContrast, setThemeReducedMotion, setThemeScale,
     highContrastSignal, reducedMotionSignal, themeScaleSignal,
     isTouchScale, themeScaleForSizeClass, useTheme,
@@ -561,6 +563,7 @@ data GalleryState {
     // Mini-Workspace state
     miniIssues: Signal (List MiniIssue),
     miniRev: Signal Int,
+    miniNextNum: Cell Int,
     miniFilter: Signal String,
     miniSelectedId: Signal (Option String),
     lastSizeClass: Cell (Option SizeClass),
@@ -631,6 +634,7 @@ def makeGalleryState(): GalleryState = GalleryState {
     darkMode: signal(true),
     miniIssues: signal(initialMiniIssues()),
     miniRev: signal(0),
+    miniNextNum: cell 143,
     miniFilter: signal("all"),
     miniSelectedId: signal(Some("SDR-136")),
     lastSizeClass: cell None,
@@ -1002,6 +1006,122 @@ def setMiniIssueStatus(st: GalleryState, issueId: String, ns: IssueStatus): Void
     notify(st, issueId + " → " + issueStatusLabel(ns))
 }
 
+def makeSampleNewIssue(num: Int): MiniIssue = {
+    let slot = num - (num / 4) * 4;
+    let id = "SDR-" + intToStr(num);
+    if (slot == 0) MiniIssue {
+        id: id,
+        title: "Refine segmented control touch padding",
+        status: StTodo,
+        priority: "Medium",
+        label: "layout",
+        modulePath: "carafe_ui.ui",
+        desc: "Verify balanced optical spacing and 40px touch target bounds across Compact and Touch presets.",
+        assignee: "Frank Zhou",
+    } else if (slot == 1) MiniIssue {
+        id: id,
+        title: "Add keyboard shortcuts help sheet",
+        status: StTodo,
+        priority: "High",
+        label: "a11y",
+        modulePath: "carafe_ui.overlay",
+        desc: "Surface navigation and palette shortcuts in a flat hairline dialog with focus restoration.",
+        assignee: "Grace He",
+    } else if (slot == 2) MiniIssue {
+        id: id,
+        title: "Audit Paper Light badge contrast ratio",
+        status: StTodo,
+        priority: "Low",
+        label: "theme",
+        modulePath: "carafe_ui.theme",
+        desc: "Double-check neutral, indigo, success, and danger pills against #FFFFFF and #FAFAFB surfaces.",
+        assignee: "Henry Wu",
+    } else MiniIssue {
+        id: id,
+        title: "Benchmark icon atlas batching on Safari",
+        status: StTodo,
+        priority: "High",
+        label: "icons",
+        modulePath: "carafe_ui.icon",
+        desc: "Ensure all 174 vector icons stay crisp in a single atlas upload across Retina mobile viewports.",
+        assignee: "Alice Chen",
+    }
+}
+
+def createMiniIssue(st: GalleryState): Void = {
+    let num = @(st.miniNextNum);
+    st.miniNextNum <- num + 1;
+    let item = makeSampleNewIssue(num);
+    let newId = item.id;
+    update(st.miniIssues, xs -> Cons(item, xs));
+    if (peek(st.miniFilter) == "done") {
+        st.miniFilter := "all"
+    };
+    st.miniSelectedId := Some(newId);
+    update(st.miniRev, r -> r + 1);
+    notify(st, "Created " + newId)
+}
+
+def cancelMiniAction(st: GalleryState): Void = {
+    let nextNum = @(st.miniNextNum);
+    if (nextNum > 143) {
+        let removeNum = nextNum - 1;
+        let removeId = "SDR-" + intToStr(removeNum);
+        let removed = cell false;
+        update(st.miniIssues, xs -> buildList(() -> {
+            for it in xs {
+                if (it.id == removeId) {
+                    removed <- true
+                } else {
+                    emit(it)
+                }
+            }
+        }));
+        st.miniNextNum <- removeNum;
+        if (@removed) {
+            if (peek(st.miniSelectedId) == Some(removeId)) {
+                let nextSel = match peek(st.miniIssues) {
+                    Cons(hd, _) -> Some(hd.id),
+                    Nil -> None,
+                };
+                st.miniSelectedId := nextSel
+            };
+            update(st.miniRev, r -> r + 1);
+            notify(st, "Removed " + removeId)
+        } else {
+            st.miniSelectedId := None;
+            update(st.miniRev, r -> r + 1);
+            notify(st, "Closed inspector")
+        }
+    } else {
+        match peek(st.miniSelectedId) {
+            Some(_) -> {
+                st.miniSelectedId := None;
+                update(st.miniRev, r -> r + 1);
+                notify(st, "Closed inspector")
+            },
+            None -> {
+                if (peek(st.miniFilter) != "all") {
+                    st.miniFilter := "all";
+                    update(st.miniRev, r -> r + 1);
+                    notify(st, "Filter reset to All")
+                } else {
+                    notify(st, "Nothing to cancel")
+                }
+            },
+        }
+    }
+}
+
+def resetMiniWorkspace(st: GalleryState): Void = {
+    st.miniIssues := initialMiniIssues();
+    st.miniNextNum <- 143;
+    st.miniFilter := "all";
+    st.miniSelectedId := Some("SDR-136");
+    update(st.miniRev, r -> r + 1);
+    notify(st, "Workspace reset")
+}
+
 def renderMiniWorkspace(st: GalleryState, isMobile: Bool, availW: Float): View / {Build, Env} = {
     let sideDrawerOk = !isMobile && availW >= 680.0;
     let windowChrome = row([
@@ -1044,6 +1164,10 @@ def renderMiniWorkspace(st: GalleryState, isMobile: Bool, availW: Float): View /
             text(() -> intToStr(listLen(get(st.miniIssues))) + " issues · click row to inspect")
                 |> maxLines(1) |> size(11.0) |> ink(T.inkSubtle)
         else empty(),
+        if (isMobile)
+            intoView(iconButton(iconPlus(), () -> createMiniIssue(st)) |> subtle |> md |> ariaLabelOf("New Issue"))
+        else
+            intoView(button("New", () -> createMiniIssue(st)) |> subtle |> sm |> btnIcon(iconPlus()) |> ariaLabelOf("New Issue")),
     ])
         |> fillW
         |> padXY(14.0, 10.0)
@@ -1257,10 +1381,13 @@ def renderOverview(st: GalleryState, isMobile: Bool, availW: Float, stageW: Floa
             "use carafe_ui.{T, button, primary, sm, kbd, iconPlus, intoView}\n\nlet save = button(\"New Issue\", onCreate)\n    |> primary |> sm |> btnIcon(iconPlus()) |> intoView\nlet hint = row([kbd(\"⌘\"), kbd(\"K\")]) |> gap(4.0)",
             isMobile,
             wrapRowCentered([
-                (if (isMobile) 142.0 else 108.0, intoView(button("New Issue", () -> notify(st, "Created SDR-143")) |> primary |> sm |> btnIcon(iconPlus()))),
-                (if (isMobile) 98.0 else 82.0, intoView(button("Cancel", () -> notify(st, "Cancelled")) |> subtle |> sm)),
-                (if (isMobile) 84.0 else 70.0, intoView(button("Share", () -> notify(st, "Link copied")) |> ghost |> sm)),
-                (64.0, row([kbd("⌘"), kbd("K")]) |> gap(4.0) |> alignMid),
+                (if (isMobile) 142.0 else 108.0, intoView(button("New Issue", () -> createMiniIssue(st)) |> primary |> sm |> btnIcon(iconPlus()))),
+                (if (isMobile) 98.0 else 82.0, intoView(button("Cancel", () -> cancelMiniAction(st)) |> subtle |> sm)),
+                (if (isMobile) 84.0 else 70.0, intoView(button("Share", () -> {
+                    copyText("https://sidra-lang.github.io/carafe-ui/");
+                    notify(st, "Link copied")
+                }) |> ghost |> sm)),
+                (64.0, row([kbd("⌘"), kbd("K")]) |> gap(4.0) |> alignMid |> cursor(CursorPointer) |> ariaLabel("Open command palette") |> onClick(() -> st.paletteOpen := true)),
             ], stageW, 10.0)
         ),
     ]) |> fillW |> gap(30.0) |> alignStretch
@@ -1453,7 +1580,7 @@ def renderOverlays(st: GalleryState, isMobile: Bool, stageW: Float): View / {Bui
     let menuAnchor = popoverAnchor();
     let sampleItems = [
         menuGroupLabel("Workspace"),
-        menuItemIcon(iconPlus(), "New Issue", () -> notify(st, "New Issue")) |> menuShortcut("Cmd+N"),
+        menuItemIcon(iconPlus(), "New Issue", () -> createMiniIssue(st)) |> menuShortcut("Cmd+N"),
         menuItemIcon(iconCopy(), "Copy Token JSON", () -> notify(st, "Copied tokens")) |> menuShortcut("Cmd+C"),
         menuCheckbox("Hairline Borders", st.menuCheck),
         menuDivider(),
@@ -1469,10 +1596,13 @@ def renderOverlays(st: GalleryState, isMobile: Bool, stageW: Float): View / {Bui
         menuDivider(),
         menuSubmenu("Export", [
             menuItemIcon(iconDownload(), "WasmGC Bundle", () -> notify(st, "Exported .wasm")),
-            menuItemIcon(iconShare(), "Share Link", () -> notify(st, "Link copied")),
+            menuItemIcon(iconShare(), "Share Link", () -> {
+                copyText("https://sidra-lang.github.io/carafe-ui/");
+                notify(st, "Link copied")
+            }),
         ]),
         menuDivider(),
-        menuDangerIcon(iconTrash(), "Reset Demo State", () -> notify(st, "Reset triggered")),
+        menuDangerIcon(iconTrash(), "Reset Demo State", () -> resetMiniWorkspace(st)),
     ];
     col([
         workbenchCard(
@@ -1628,9 +1758,6 @@ def renderFeedback(st: GalleryState, isMobile: Bool, stageW: Float): View / {Bui
             "alert(\"Saved\") |> alertSuccess |> alertDescription(\"...\") |> intoView\nbanner(\"WCAG AAA enabled\") |> alertInfo |> intoView",
             isMobile,
             col([
-                when(() -> !(get(st.alertVisible)), () ->
-                    row([intoView(button("Restore Dismissible Alert", () -> st.alertVisible := true) |> sm |> subtle)])
-                ),
                 intoView(
                     alert("Tip: Press Cmd+K anytime")
                         |> alertInfo
@@ -1649,6 +1776,13 @@ def renderFeedback(st: GalleryState, isMobile: Bool, stageW: Float): View / {Bui
                         |> alertAction("Toggle", () -> toggleRM())
                 ),
                 intoView(banner("Banner strip — crisp bottom hairline, zero rounding") |> alertDanger),
+                collapsibleReveal(
+                    () -> !(get(st.alertVisible)),
+                    transitionSpec(easeOut(200.0), easeOut(160.0)),
+                    () -> empty(),
+                    () -> row([intoView(button("Restore Dismissible Alert", () -> st.alertVisible := true) |> sm |> subtle)])
+                        |> fillW |> padTRBL(2.0, 0.0, 0.0, 0.0)
+                ) |> fillW,
             ]) |> fillW |> gap(10.0) |> alignStretch
         ),
     ]) |> fillW |> gap(22.0) |> alignStretch
@@ -2031,14 +2165,23 @@ def renderMarkdownSection(st: GalleryState, isMobile: Bool, _stageW: Float): Vie
             "use carafe_ui.markdownView\nmarkdownView(rawSource)",
             isMobile,
             col([
-                intoView(
-                    textField(st.mdSource, "Type Markdown…")
-                        |> multiline
-                        |> fieldMinH(140.0)
-                        |> fieldMaxH(240.0)
-                        |> fieldMono
-                        |> fieldStyle(FieldOutlined)
-                ),
+                scrollBox([
+                    intoView(
+                        textField(st.mdSource, "Type Markdown…")
+                            |> multiline
+                            |> autoGrow
+                            |> fieldMinH(if (isMobile) 180.0 else 220.0)
+                            |> fieldMaxH(0.0)
+                            |> fieldMono
+                            |> fieldStyle(FieldPlain)
+                    ),
+                ])
+                    |> fillW
+                    |> height(if (isMobile) 190.0 else 236.0)
+                    |> bg(T.surface)
+                    |> border(1.0, T.line)
+                    |> radius(T.radiusMd)
+                    |> clip,
                 divider(),
                 col([
                     switchView(st.mdSource, src -> legacyView(() -> markdownView(src))),

@@ -18,7 +18,7 @@ use carafe.color.{Color, transparent, withAlpha}
 use carafe.anim.easeOut
 use carafe.reactive.Env
 use carafe.signal.{Signal, signal, get, set, peek, setEq, (:=)}
-use carafe.motion.{transitionSpec, crossfadeReveal}
+use carafe.motion.{transitionSpec, collapsibleReveal}
 use carafe.tree.{TreeNode, NodeIcon, setNodeIcon, setNodeFocusable, markNodePaintDirty}
 use carafe.view.{
     View, withNode,
@@ -227,9 +227,9 @@ instance IntoView AccordionSpec {
                 let trigger1 = if (strLen(item.accTid) > 0) trigger0 |> testId(item.accTid + "-trigger")
                     else trigger0 |> testId(sp.tid + "-trigger-" + k);
                 let trigger = withNode(trigger1, (n: TreeNode) -> setNodeFocusable(n, !dis));
-                let bodyPanel = crossfadeReveal(
+                let bodyPanel = collapsibleReveal(
                     isExpFn,
-                    transitionSpec(easeOut(160.0), easeOut(120.0)),
+                    transitionSpec(easeOut(220.0), easeOut(180.0)),
                     () -> empty(),
                     () -> col([(item.accBody)()])
                         |> fillW

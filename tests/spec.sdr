@@ -2461,6 +2461,65 @@ def testMobileTouchSizing(): Void = {
     printLn("[PASS] carafe_ui.mobile_touch_sizing (Linear Mobile 34/40/44 + 40px icon hit targets + verified kernels)")
 }
 
+def testBatch2Regressions(): Void = {
+    // 1. Alert dismiss smoothly interpolates height via collapsibleReveal (0 < hMid < hOpen)
+    let alOpen = signal(true);
+    let alT = testerNewDsl(390.0, 400.0, () ->
+        carafe.dsl.col([
+            intoView(alert("Tip") |> alertDescription("Smooth collapse check.") |> alertOpen(alOpen) |> alertDismissible(() -> ()))
+                |> testId("b2-al-wrap"),
+            carafe.dsl.text("Below") |> testId("b2-al-below"),
+        ]) |> fillW |> gap(10.0)
+    );
+    let _ = testerSettleAnims(alT);
+    let hOpen = (testerBounds(alT, "b2-al-wrap")).h;
+    let yOpen = (testerBounds(alT, "b2-al-below")).y;
+    assert(hOpen > 40.0);
+    alOpen := false;
+    testerAdvanceMs(alT, 60);
+    let hMid = (testerBounds(alT, "b2-al-wrap")).h;
+    let yMid = (testerBounds(alT, "b2-al-below")).y;
+    assert(hMid > 1.0 && hMid < hOpen);
+    assert(yMid < yOpen);
+    let _ = testerSettleAnims(alT);
+    assert((testerBounds(alT, "b2-al-wrap")).h < 1.0);
+
+    // 2. Accordion expand/collapse smoothly interpolates height via collapsibleReveal
+    let accSig: Signal (List String) = signal(Nil);
+    let accT = testerNewDsl(390.0, 400.0, () ->
+        intoView(accordion([
+            accordionItem("a", "Header A", () -> carafe.dsl.text("Body line 1\nBody line 2\nBody line 3") |> carafe.view.wrap),
+            accordionItem("b", "Header B", () -> carafe.dsl.text("Other")),
+        ], accSig) |> accordionSingle |> accordionTestId("b2-acc"))
+    );
+    let _ = testerSettleAnims(accT);
+    let accClosedH = (testerBounds(accT, "b2-acc")).h;
+    accSig := ["a"];
+    testerAdvanceMs(accT, 70);
+    let accMidH = (testerBounds(accT, "b2-acc")).h;
+    let _ = testerSettleAnims(accT);
+    let accOpenH = (testerBounds(accT, "b2-acc")).h;
+    assert(accOpenH > accClosedH + 10.0);
+    assert(accMidH > accClosedH + 1.0 && accMidH < accOpenH - 1.0);
+
+    // 3. OTPInput backs slots with a real Carafe textInput node (for iOS Safari soft keyboard)
+    let otpSig = signal("42");
+    let otpT = testerNewDsl(390.0, 200.0, () ->
+        intoView(otpInput(otpSig) |> otpLength(6) |> otpTestId("b2-otp"))
+    );
+    let _ = testerStep(otpT);
+    assert(testerClickTag(otpT, "b2-otp-slot-2"));
+    let fid = treeFocusedId(otpT.rt.tree);
+    let proxyId = match testerFindTag(otpT, "b2-otp-input") { Some(n) -> nodeIdOf(n), None -> -1 };
+    assert(proxyId >= 0 && fid == proxyId);
+    let _ = match testerFindTag(otpT, "b2-otp-input") {
+        Some(n) -> assert(carafe.tree.nodeIsTextInput(n)),
+        None -> assert(false),
+    };
+
+    printLn("[PASS] carafe_ui.batch2_regressions (Alert & Accordion smooth height collapse, OTP real textInput focus)")
+}
+
 def main(): Void = {
     testGenericTabsAndForm();
     testVectorIcons();
@@ -2482,5 +2541,6 @@ def main(): Void = {
     testWave3StructureWidgets();
     testWave4IconsAndA11yThemes();
     testMobileTouchSizing();
+    testBatch2Regressions();
     printLn("ALL carafe_ui tests passed.")
 }

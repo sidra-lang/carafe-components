@@ -9,17 +9,24 @@ use std.vec.{Vec, vecNew, vecPush, vecLen, vecGet, vecToList}
 use std.generic.{Unit, Prod, Sum, InL, InR, Field, Ctor, withField, fieldName, withCtor, ctorName}
 use std.str.{intToStr, floatToStr}
 use carafe.color.transparent
-use carafe.geom.{CursorPointer, CursorNotAllowed, maxFloat}
+use carafe.geom.{CursorPointer, CursorText, CursorNotAllowed, EnterKeyDone, edgesZero, maxFloat}
 use carafe.signal.{Signal, signal, get, set, peek, setEq, effect, withOwner, bindLive, (:=)}
 use carafe.hmr.hmrSignal
 use carafe.reactive.Env
 use carafe.async.pasteText
 use carafe.text.{editNew}
-use carafe.tree.{TreeNode, nodeEnsureOwner, setNodeFocusable, setTreeFocusedId, setNodeEditState, setNodeOnEditChange, markNodePaintDirty}
-use carafe.dsl.{Build, Emit, emit, buildList, empty, col, row, spacer, text, when, switchView}
+use carafe.tree.{
+    TreeNode, nodeEditState, nodeEnsureOwner,
+    setNodeBg, setNodeBorderColor, setNodeBorders, setNodeCaretColor, setNodeCursor,
+    setNodeEditState, setNodeEnterKeyHint, setNodeFocusBorderColor, setNodeFocusable,
+    setNodeInert, setNodeIsTextInput, setNodeMultiline, setNodeOnEditChange, setNodePad,
+    setNodePointerEvents, setNodeRadius, setNodeSelectionColor, setNodeTextColor,
+    setTreeFocusedId, setTreeImeStateGen, treeFocusedId, treeImeStateGen, markNodePaintDirty
+}
+use carafe.dsl.{Build, Emit, emit, buildList, empty, emptyBox, col, row, stack, spacer, text, when, switchView}
 use carafe.view.{
-    View, FocusController, focusController, focusInput,
-    fillW, growW, width, height, minWidth, minHeight, pad, padXY, padTRBL, gap, alignMid, alignStretch,
+    View, FocusController, focusController, bindFocus, focusInput, focusInputEnd,
+    fill, fillW, growW, width, height, minWidth, minHeight, pad, padXY, padTRBL, gap, alignMid, alignStretch,
     justifyMid, bg, hoverBg, border, borderTRBL, radius, opacity,
     size, weight, bold, mono, tabularNums, maxLines, ink, cursor, ariaLabel,
     onClick, onKey, testId
@@ -846,17 +853,8 @@ instance IntoView OTPInputSpec {
     def intoView(sp: OTPInputSpec): View / {Build, Env} = {
         let len = if (sp.length < 1) 1 else sp.length;
         let activeIdx = signal(otpClampFocus(strLen(peek(sp.sig)), len));
-        let boxIds: Vec Int = vecNew();
-        let treeRef: Cell (Option carafe.tree.UiTree) = cell None;
+        let fc = focusController();
 
-        let focusSlot = (idx: Int) -> {
-            let safe = otpClampFocus(idx, len);
-            let _ = setEq(activeIdx, safe);
-            match (@treeRef, std.vec.vecGet(boxIds, safe)) {
-                (Some(tr), Some(nid)) -> setTreeFocusedId(tr, nid),
-                _ -> (),
-            }
-        };
         let commitCode = (next: String) -> {
             let clean = otpFilterDigits(next, len);
             let _ = setEq(sp.sig, clean);
@@ -867,11 +865,121 @@ instance IntoView OTPInputSpec {
                 }
             }
         };
+        let focusSlot = (idx: Int) -> {
+            let safe = otpClampFocus(idx, len);
+            let _ = setEq(activeIdx, safe);
+            if (!((sp.disabledFn)())) {
+                focusInputEnd(fc)
+            }
+        };
         let handlePasteAt = (idx: Int, raw: String) -> {
             let (nextCode, nextFocus) = otpApplyPaste(peek(sp.sig), idx, len, raw);
             commitCode(nextCode);
             focusSlot(nextFocus)
         };
+        let handleKey = (key: String, _shift: Bool, cmd: Bool) -> {
+            let idx = otpClampFocus(peek(activeIdx), len);
+            if ((sp.disabledFn)()) false
+            else if (cmd && (key == "v" || key == "V")) {
+                pasteText(raw -> handlePasteAt(idx, raw));
+                true
+            } else if (key == "ArrowLeft") {
+                focusSlot(otpRetreatFocus(idx, len));
+                true
+            } else if (key == "ArrowRight") {
+                focusSlot(otpAdvanceFocus(idx, len));
+                true
+            } else if (key == "Home") {
+                focusSlot(0);
+                true
+            } else if (key == "End") {
+                focusSlot(len - 1);
+                true
+            } else if (key == "Backspace") {
+                let cur = peek(sp.sig);
+                let hasChar = strLen(otpSlotAt(cur, idx)) > 0;
+                let targetFocus = otpBackspaceFocus(idx, len, hasChar);
+                if (hasChar) {
+                    commitCode(otpReplaceAt(cur, idx, len, ""));
+                    focusSlot(targetFocus)
+                } else {
+                    commitCode(otpReplaceAt(cur, targetFocus, len, ""));
+                    focusSlot(targetFocus)
+                };
+                true
+            } else if (key == "Delete") {
+                let cur = peek(sp.sig);
+                commitCode(otpReplaceAt(cur, idx, len, ""));
+                true
+            } else if (strLen(key) == 1) {
+                let digits = otpFilterDigits(key, 1);
+                if (strLen(digits) == 1) {
+                    let cur = peek(sp.sig);
+                    commitCode(otpReplaceAt(cur, idx, len, digits));
+                    focusSlot(otpAdvanceFocus(idx, len));
+                    true
+                } else false
+            } else if (strLen(key) > 1) {
+                let digits = otpFilterDigits(key, len);
+                if (strLen(digits) > 0) {
+                    handlePasteAt(idx, digits);
+                    true
+                } else false
+            } else false
+        };
+
+        // Real invisible Carafe textInput backing node so iOS Safari / Android raise the soft keyboard
+        // and forward IME typing, backspace, paste, and SMS autofill into `sp.sig`.
+        let proxyBase = emptyBox() |> fill |> bindFocus(fc) |> onKey(handleKey) |> testId(sp.tid + "-input");
+        let proxyInput = carafe.view.withNode(proxyBase, (n: TreeNode) -> {
+            setNodeIsTextInput(n, true);
+            setNodeMultiline(n, false);
+            setNodeEnterKeyHint(n, EnterKeyDone);
+            setNodeFocusable(n, !((sp.disabledFn)()));
+            setNodeCursor(n, CursorText);
+            setNodeBg(n, transparent());
+            setNodeBorderColor(n, transparent());
+            setNodeFocusBorderColor(n, transparent());
+            setNodeBorders(n, edgesZero());
+            setNodePad(n, edgesZero());
+            setNodeRadius(n, 0.0);
+            setNodeTextColor(n, transparent());
+            setNodeCaretColor(n, transparent());
+            setNodeSelectionColor(n, transparent());
+            setNodeEditState(n, editNew(peek(sp.sig)));
+            setNodeOnEditChange(n, Some(raw -> {
+                if (!((sp.disabledFn)())) {
+                    let clean = otpFilterDigits(raw, len);
+                    if (clean != raw) {
+                        setNodeEditState(n, editNew(clean));
+                        setTreeImeStateGen(proxyBase.tree, treeImeStateGen(proxyBase.tree) + 1)
+                    };
+                    commitCode(clean);
+                    let _ = setEq(activeIdx, otpClampFocus(strLen(clean), len));
+                    markNodePaintDirty(proxyBase.tree, proxyBase.id)
+                }
+            }));
+            withOwner(nodeEnsureOwner(n), () -> {
+                bindLive(sp.sig, extVal -> {
+                    let cur = nodeEditState(n);
+                    if (cur.text != extVal) {
+                        setNodeEditState(n, editNew(extVal));
+                        setTreeImeStateGen(proxyBase.tree, treeImeStateGen(proxyBase.tree) + 1);
+                        markNodePaintDirty(proxyBase.tree, proxyBase.id)
+                    }
+                });
+                bindLive(sp.disabledFn, dis -> {
+                    setNodeInert(n, dis);
+                    setNodePointerEvents(n, !dis);
+                    setNodeFocusable(n, !dis);
+                    if (dis && treeFocusedId(proxyBase.tree) == proxyBase.id) {
+                        setTreeFocusedId(proxyBase.tree, -1);
+                        setTreeImeStateGen(proxyBase.tree, treeImeStateGen(proxyBase.tree) + 1);
+                        markNodePaintDirty(proxyBase.tree, proxyBase.id)
+                    }
+                })
+            })
+        });
 
         let boxes = buildList(() -> {
             let i = cell 0;
@@ -883,55 +991,6 @@ instance IntoView OTPInputSpec {
                     if (sp.masked && strLen(ch) > 0) "•" else ch
                 };
                 let isActive = () -> get(activeIdx) == idx;
-                let handleKey = (key: String, _shift: Bool, cmd: Bool) -> {
-                    if ((sp.disabledFn)()) false
-                    else if (cmd && (key == "v" || key == "V")) {
-                        pasteText(raw -> handlePasteAt(idx, raw));
-                        true
-                    } else if (key == "ArrowLeft") {
-                        focusSlot(otpRetreatFocus(idx, len));
-                        true
-                    } else if (key == "ArrowRight") {
-                        focusSlot(otpAdvanceFocus(idx, len));
-                        true
-                    } else if (key == "Home") {
-                        focusSlot(0);
-                        true
-                    } else if (key == "End") {
-                        focusSlot(len - 1);
-                        true
-                    } else if (key == "Backspace") {
-                        let cur = peek(sp.sig);
-                        let hasChar = strLen(otpSlotAt(cur, idx)) > 0;
-                        let targetFocus = otpBackspaceFocus(idx, len, hasChar);
-                        if (hasChar) {
-                            commitCode(otpReplaceAt(cur, idx, len, ""));
-                            focusSlot(targetFocus)
-                        } else {
-                            commitCode(otpReplaceAt(cur, targetFocus, len, ""));
-                            focusSlot(targetFocus)
-                        };
-                        true
-                    } else if (key == "Delete") {
-                        let cur = peek(sp.sig);
-                        commitCode(otpReplaceAt(cur, idx, len, ""));
-                        true
-                    } else if (strLen(key) == 1) {
-                        let digits = otpFilterDigits(key, 1);
-                        if (strLen(digits) == 1) {
-                            let cur = peek(sp.sig);
-                            commitCode(otpReplaceAt(cur, idx, len, digits));
-                            focusSlot(otpAdvanceFocus(idx, len));
-                            true
-                        } else false
-                    } else if (strLen(key) > 1) {
-                        let digits = otpFilterDigits(key, len);
-                        if (strLen(digits) > 0) {
-                            handlePasteAt(idx, digits);
-                            true
-                        } else false
-                    } else false
-                };
                 let b0 = row([
                     text(dispFn)
                         |> maxLines(1)
@@ -953,26 +1012,21 @@ instance IntoView OTPInputSpec {
                     ))
                     |> focusVisibleRing
                     |> radius(T.radiusMd)
-                    |> cursor(() -> if ((sp.disabledFn)()) CursorNotAllowed else CursorPointer)
+                    |> cursor(() -> if ((sp.disabledFn)()) CursorNotAllowed else CursorText)
                     |> opacity(() -> if ((sp.disabledFn)()) 0.5 else 1.0)
                     |> onClick(() -> if (!((sp.disabledFn)())) focusSlot(idx))
                     |> onKey(handleKey)
                     |> ariaLabel("Digit " + intToStr(idx + 1) + " of " + intToStr(len))
                     |> ariaRole("textbox")
                     |> testId(sp.tid + "-slot-" + intToStr(idx));
-                let b1 = carafe.view.withNode(b0, (n: TreeNode) -> {
-                    treeRef <- Some(b0.tree);
-                    std.vec.vecPush(boxIds, b0.id);
-                    setNodeFocusable(n, !((sp.disabledFn)()));
-                    ()
-                });
-                emit(b1);
+                emit(b0);
                 i <- idx + 1
             }
         });
-        row(boxes)
-            |> gap(8.0)
-            |> alignMid
+        stack([
+            proxyInput,
+            row(boxes) |> gap(8.0) |> alignMid,
+        ])
             |> ariaRole("group")
             |> ariaInvalid(sp.invalidFn)
             |> testId(sp.tid)

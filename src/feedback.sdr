@@ -21,14 +21,14 @@ use carafe.paint.{Painter, drawQuad, drawLine}
 use carafe.tree.{TreeNode, NodeIcon, nodeEnsureOwner, nodeOpacity, nodeIsLayer, setNodeOpacity, setNodeCustomPaint, setNodeCustomPaintCacheable, markNodePaintDirty, markLayerTransformDirty}
 use carafe.view.{
     View, withNode,
-    fillW, growW, width, height, minHeight, padXY, padTRBL, gap,
+    fillW, fillH, growW, width, height, minHeight, padXY, padTRBL, gap,
     alignMid, alignStretch, justifyMid, clip,
     opacity, bg, border, borderTRBL, radius,
     size, lineHeight, weight, tabularNums, wrap, maxLines, ink,
     ariaLabel, testId
 }
 use carafe.dsl.{Build, empty, emptyBox, col, row, text, when, buildList, emit}
-use carafe.motion.{transitionSpec, crossfadeReveal}
+use carafe.motion.{transitionSpec, collapsibleReveal}
 use carafe_ui.theme.{T, Theme, useTheme, tok}
 use carafe_ui.icon.{
     IconSpec, iconSize, iconInfo, iconCheckCircle, iconAlertCircle, iconClose
@@ -705,7 +705,7 @@ instance IntoView AlertSpec {
                 AlertWarning -> "alert",
                 _ -> "status",
             };
-            let strip = row([
+            let innerContent = row([
                 icView,
                 col([
                     text(sp.titleFn) |> fillW |> wrap |> size(T.fontMd) |> weight(600) |> ink(T.ink),
@@ -716,39 +716,40 @@ instance IntoView AlertSpec {
                 ]) |> growW(1.0) |> gap(3.0) |> alignStretch,
                 dismissView,
             ])
-                |> fillW
+                |> growW(1.0)
                 |> padXY(if (sp.isBanner) 16.0 else 14.0, if (sp.isBanner) 10.0 else 12.0)
                 |> gap(10.0)
-                |> alignMid
-                |> bg(bgTok)
-                |> borderTRBL(
-                    0.0,
-                    0.0,
-                    if (sp.isBanner) 1.0 else 0.0,
-                    if (sp.isBanner) 0.0 else 2.5,
-                    borderTok
-                )
-                |> radius(tok(th -> if (sp.isBanner) 0.0 else th.metrics.radiusMd))
-                |> ariaRole(roleName);
+                |> alignMid;
+            let strip = if (sp.isBanner) {
+                row([innerContent])
+                    |> fillW
+                    |> alignStretch
+                    |> bg(bgTok)
+                    |> borderTRBL(0.0, 0.0, 1.0, 0.0, borderTok)
+                    |> ariaRole(roleName)
+            } else {
+                row([
+                    emptyBox() |> width(3.0) |> fillH |> bg(borderTok),
+                    innerContent,
+                ])
+                    |> fillW
+                    |> alignStretch
+                    |> bg(bgTok)
+                    |> radius(T.radiusMd)
+                    |> clip
+                    |> ariaRole(roleName)
+            };
             if (strLen(sp.tid) > 0) strip |> testId(sp.tid) else strip
         };
         match sp.openSigOpt {
             Some(sig) ->
-                if (isFeedbackReducedMotion()) {
-                    crossfadeReveal(
-                        sig,
-                        transitionSpec(Instant, Instant),
-                        () -> empty(),
-                        buildStrip
-                    ) |> fillW
-                } else {
-                    crossfadeReveal(
-                        sig,
-                        transitionSpec(easeOut(160.0), easeOut(120.0)),
-                        () -> empty(),
-                        buildStrip
-                    ) |> fillW
-                },
+                collapsibleReveal(
+                    sig,
+                    if (isFeedbackReducedMotion()) transitionSpec(Instant, Instant)
+                    else transitionSpec(easeOut(220.0), easeOut(180.0)),
+                    () -> empty(),
+                    buildStrip
+                ) |> fillW,
             None -> buildStrip(),
         }
     }

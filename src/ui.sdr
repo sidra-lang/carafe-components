@@ -27,7 +27,7 @@ use carafe.view.{
     View, FocusController, focusController, bindFocus, focusInput, focusInputEnd,
     withNode,
     fill, fillW, fillH, growW, width, height, minWidth, minHeight, maxWidth, maxHeight, pad, padXY, padTRBL, gap,
-    alignMid, alignStretch, justifyMid, clip,
+    alignStart, alignMid, alignStretch, justifyMid, clip,
     opacity, offsetX, bg, hoverBg, activeBg, border, borderTRBL, focusBorder, focusWithin, radius,
     size, lineHeight, weight, bold, mono, tabularNums, wrap, maxLines, selectable, ink,
     onClick, onDrag, onHover, onKey, cursor, ariaLabel, testId
@@ -715,6 +715,14 @@ def buildBareTextInput(sp: TextFieldSpec, fc: FocusController): View / {Build, E
         setNodePad(n, edgesZero());
         setNodeRadius(n, 0.0);
         setNodeEditState(n, editNew(peek(sp.sig)));
+        let initTh = peekTheme();
+        setNodeTextColor(n, initTh.colors.ink);
+        setNodePlaceholderColor(n, initTh.colors.inkSubtle);
+        setNodeSelectionColor(n, initTh.colors.selection);
+        setNodeCaretColor(n, initTh.colors.accent);
+        setNodeIntrinsicValid(n, false);
+        markNodeLayoutDirty(inp.tree, inp.id);
+        markNodePaintDirty(inp.tree, inp.id);
         setNodeOnEditChange(n, Some(next -> {
             if (peek(sp.sig) != next) { set(sp.sig, next) }
         }));
@@ -806,7 +814,7 @@ instance IntoView TextFieldSpec {
             FieldUnderline -> 0.0,
             _ -> th.metrics.radiusMd,
         });
-        let shell = row([
+        let shell0 = row([
             match sp.leadIcon {
                 Some(ic) -> dslIcon(ic) |> iconSize(tok(th -> if (isTouchScale(th)) 17.0 else 15.0)) |> ink(T.inkSubtle),
                 None -> empty(),
@@ -829,13 +837,13 @@ instance IntoView TextFieldSpec {
         ])
             |> fillW
             |> padTRBL(
-                if (sp.isMultiline) 8.0 else 0.0,
+                if (sp.isMultiline) 10.0 else 0.0,
                 if (sp.isClearable) 8.0 else 12.0,
-                if (sp.isMultiline) 8.0 else 0.0,
+                if (sp.isMultiline) 10.0 else 0.0,
                 12.0
             )
-            |> gap(8.0)
-            |> alignMid
+            |> gap(8.0);
+        let shell = (if (sp.isMultiline) shell0 |> alignStart else shell0 |> alignMid)
             |> bg(bgTok)
             |> border(bwTok, bColTok)
             |> focusBorder(T.focusBorder)
@@ -845,7 +853,7 @@ instance IntoView TextFieldSpec {
             |> onClick(() -> if (!(sp.disabledFn())) focusInputEnd(fc));
         let effMinH = if (sp.maxH > 0.0 && sp.minH > sp.maxH) sp.maxH else sp.minH;
         let sizedShell = if (sp.isMultiline) {
-            let s = shell |> minHeight(effMinH);
+            let s = shell |> minHeight(effMinH) |> clip;
             if (sp.isAutoGrow && sp.maxH > 0.0) s |> maxHeight(sp.maxH + 16.0) else s
         } else shell |> height(T.fieldH);
         withNode(sizedShell, (n: TreeNode) -> withOwner(nodeEnsureOwner(n), () -> {

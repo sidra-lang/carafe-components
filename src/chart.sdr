@@ -8,22 +8,24 @@ use std.option.{Option, Some, None}
 use std.control.{(|>)}
 use std.list.{listLen, listRev}
 use std.str.{intToStr}
-use std.math.{sin, cos}
+use std.vec.{Vec, vecNew, vecPush, vecLen, vecGet}
+use std.math.{sin, cos, sqrt, atan2, abs, floor, ceil}
 use carafe.geom.{
     Rect, Edges, rect, edgesAll, edgesZero, minFloat, maxFloat, clampFloat
 }
 use carafe.color.{Color, hex, transparent, withAlpha}
 use carafe.signal.{Signal, signal, peek, (:=)}
 use carafe.flex.markNodePaintDirty
+use carafe.tree.{TreeNode, treeGetGen, nodeScreenLayoutRect}
 use carafe.text.{FontSpec, FontSans, FontMono}
 use carafe.elevation.drawFloatingSurface
-use carafe.paint.{Painter, drawQuad, drawFillRect, drawLine, drawTextRun}
+use carafe.paint.{Painter, drawQuad, drawFillRect, drawLine, drawTextRun, drawIcon, iconFlagFill}
 use carafe_ui.theme.{ThemeColors, theme}
 use carafe.view.{
     View, col, row, emptyBox, spacer, text, canvas,
     fillW, width, height, padXY, gap, alignMid, alignStretch,
     bg, border, radius, clip, size, weight, mono, ink,
-    onHover, onPointerMove
+    onHover, onPointerMove, onDrag, onDragEnd, onDragCancel
 }
 
 // ============================================================================
@@ -121,6 +123,87 @@ def fmtCompact(x: Float): String = {
     else if (ax >= 10000.0) fmtNum(x / 1000.0) + "k"
     else fmtNum(x)
 }
+
+def fmtSvg2(x: Float): String = {
+    let neg = x < 0.0;
+    let ax = if (neg) 0.0 - x else x;
+    let scaled = floatToInt(ax * 100.0 + 0.5);
+    let whole = scaled / 100;
+    let frac = scaled % 100;
+    let prefix = if (neg && scaled > 0) "-" else "";
+    if (frac == 0) prefix + intToStr(whole)
+    else if (frac < 10) prefix + intToStr(whole) + ".0" + intToStr(frac)
+    else prefix + intToStr(whole) + "." + intToStr(frac)
+}
+
+def niceTickStep(rawSpan: Float, targetTicks: Int): Float = {
+    let safeSpan = maxFloat(0.0001, rawSpan);
+    let safeN = maxFloat(1.0, intToFloat(targetTicks));
+    let rough = safeSpan / safeN;
+    let mag = cell 1.0;
+    while (@mag * 10.0 <= rough) { mag <- @mag * 10.0 };
+    while (@mag > rough) { mag <- @mag / 10.0 };
+    let norm = rough / @mag;
+    let mult = if (norm <= 1.0) 1.0
+        else if (norm <= 2.0) 2.0
+        else if (norm <= 2.5) 2.5
+        else if (norm <= 5.0) 5.0
+        else 10.0;
+    mult * @mag
+}
+
+def rectsOverlap(a: Rect, b: Rect, pad: Float): Bool =
+    a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y
+
+def rectListHasOverlap(rs: Vec Rect, cand: Rect, pad: Float): Bool = {
+    let n = vecLen(rs);
+    let i = cell 0;
+    let hit = cell false;
+    while (!(@hit) && @i < n) {
+        match vecGet(rs, @i) {
+            Some(r) -> if (rectsOverlap(r, cand, pad)) { hit <- true },
+            None -> (),
+        };
+        i <- @i + 1
+    };
+    @hit
+}
+
+def arcSectorSvgPath(cx: Float, cy: Float, rOut: Float, rIn: Float, a0: Float, a1: Float, isDonut: Bool): String = {
+    let x1 = cx + rOut * cos(a0);
+    let y1 = cy + rOut * sin(a0);
+    let x2 = cx + rOut * cos(a1);
+    let y2 = cy + rOut * sin(a1);
+    let large = if (a1 - a0 > 3.141592653589793) "1" else "0";
+    if (isDonut) {
+        let x3 = cx + rIn * cos(a1);
+        let y3 = cy + rIn * sin(a1);
+        let x4 = cx + rIn * cos(a0);
+        let y4 = cy + rIn * sin(a0);
+        "M" + fmtSvg2(x1) + " " + fmtSvg2(y1)
+            + " A" + fmtSvg2(rOut) + " " + fmtSvg2(rOut) + " 0 " + large + " 1 " + fmtSvg2(x2) + " " + fmtSvg2(y2)
+            + " L" + fmtSvg2(x3) + " " + fmtSvg2(y3)
+            + " A" + fmtSvg2(rIn) + " " + fmtSvg2(rIn) + " 0 " + large + " 0 " + fmtSvg2(x4) + " " + fmtSvg2(y4)
+            + " Z"
+    } else {
+        "M" + fmtSvg2(cx) + " " + fmtSvg2(cy)
+            + " L" + fmtSvg2(x1) + " " + fmtSvg2(y1)
+            + " A" + fmtSvg2(rOut) + " " + fmtSvg2(rOut) + " 0 " + large + " 1 " + fmtSvg2(x2) + " " + fmtSvg2(y2)
+            + " Z"
+    }
+}
+
+def scrubChartAt(viewRef: Cell (Option View), screenX: Float, screenY: Float, onLocal: (Float, Float) -> Void): Void =
+    match @viewRef {
+        Some(cv) -> match treeGetGen(cv.tree, cv.id, cv.gen) {
+            Some(cn) -> {
+                let r = nodeScreenLayoutRect(cv.tree, cn);
+                onLocal(screenX - r.x, screenY - r.y)
+            },
+            None -> (),
+        },
+        None -> (),
+    }
 
 def approxTextW(s: String, fs: Float): Float = {
     let n = strLen(s);
@@ -442,6 +525,18 @@ def renderCategoryChart(
         }
     };
 
+    let handleAt = (lx: Float, ly: Float) -> {
+        let plotW = maxFloat(40.0, @lastW - padL - padR);
+        let relX = lx - padL;
+        if (relX >= -8.0 && relX <= plotW + 8.0) {
+            let idx = floatToInt((clampFloat(0.0, plotW, relX) / plotW) * intToFloat(nCats));
+            let clamped = if (idx < 0) 0 else if (idx >= nCats) nCats - 1 else idx;
+            setHover(clamped, ly)
+        } else {
+            setHover(-1, ly)
+        }
+    };
+
     let v = canvas((p: Painter, inner: Rect) -> {
         if (inner.w > 80.0 && inner.h > 60.0) {
             lastW <- inner.w;
@@ -652,17 +747,12 @@ def renderCategoryChart(
         |> border(1.0, () -> theme().border)
         |> radius(8.0)
         |> onHover(entered -> if (!entered) { setHover(-1, 0.0) })
-        |> onPointerMove((lx, ly) -> {
-            let plotW = maxFloat(40.0, @lastW - padL - padR);
-            let relX = lx - padL;
-            if (relX >= 0.0 && relX <= plotW) {
-                let idx = floatToInt((relX / plotW) * intToFloat(nCats));
-                let clamped = if (idx < 0) 0 else if (idx >= nCats) nCats - 1 else idx;
-                setHover(clamped, ly)
-            } else {
-                setHover(-1, ly)
-            }
-        });
+        |> onPointerMove(handleAt)
+        |> onDrag(
+            (sx, sy) -> scrubChartAt(chartView, sx, sy, handleAt),
+            (_sx, _sy, curX, curY) -> scrubChartAt(chartView, curX, curY, handleAt)
+        )
+        |> onDragCancel(() -> setHover(-1, 0.0));
     chartView <- Some(v);
     v
 }
@@ -774,18 +864,77 @@ pub def donutChart(items: List ChartItem, centerLabel: String, isDonut: Bool, he
         }
     };
 
+    let lastH: Cell Float = cell h;
+    let handleDonutAt = (lx: Float, ly: Float) -> {
+        let curW = @lastW;
+        let curH = @lastH;
+        let r = minFloat(62.0, minFloat(curH * 0.40, curW * 0.22));
+        let innerR = if (isDonut) r * 0.62 else 0.0;
+        let cx = r + 22.0;
+        let cy = curH * 0.5;
+        let dx = lx - cx;
+        let dy = ly - cy;
+        let dist = sqrt(dx * dx + dy * dy);
+        let piVal = 3.141592653589793;
+        if (tot > 0.0 && dist >= maxFloat(0.0, innerR - 8.0) && dist <= r + 12.0) {
+            let rawAng = atan2(dy, dx) + piVal * 0.5;
+            let ang = if (rawAng < 0.0) rawAng + piVal * 2.0 else rawAng;
+            let acc = cell 0.0;
+            let matched = cell (-1);
+            let k = cell 0;
+            let cur = cell items;
+            while (@matched < 0 && match @cur { Nil -> false, _ -> true }) {
+                match @cur {
+                    Cons(it, rest) -> {
+                        cur <- rest;
+                        if (it.ciValue > 0.0) {
+                            let sweep = (it.ciValue / tot) * piVal * 2.0;
+                            if (ang >= @acc && ang <= @acc + sweep + 0.001) {
+                                matched <- @k
+                            };
+                            acc <- @acc + sweep
+                        };
+                        k <- @k + 1
+                    },
+                    Nil -> (),
+                }
+            };
+            setHov(@matched)
+        } else {
+            let legX = cx + r + 26.0;
+            let startY = maxFloat(14.0, (curH - intToFloat(nItems) * 22.0) * 0.5);
+            if (lx >= legX - 8.0 && ly >= startY && ly <= startY + intToFloat(nItems) * 22.0) {
+                let rowIdx = floatToInt((ly - startY) / 22.0);
+                setHov(if (rowIdx >= 0 && rowIdx < nItems) rowIdx else -1)
+            } else {
+                setHov(-1)
+            }
+        }
+    };
+
     let v = canvas((p: Painter, inner: Rect) -> {
         if (inner.w > 120.0 && inner.h > 80.0 && tot > 0.0) {
             lastW <- inner.w;
+            lastH <- inner.h;
             let th = theme();
             let piVal = 3.141592653589793;
             let r = minFloat(62.0, minFloat(inner.h * 0.40, inner.w * 0.22));
-            let innerR = if (isDonut) r * 0.58 else 0.0;
+            let innerR = if (isDonut) r * 0.62 else 0.0;
             let cx = inner.x + r + 22.0;
             let cy = inner.y + inner.h * 0.5;
             let hNow = peek(hoverIdx);
+            let vbHalf = r + 8.0;
+            let vbSize = vbHalf * 2.0;
+            let nonZeroCount = cell 0;
+            let nc = cell items;
+            while (match @nc { Nil -> false, _ -> true }) {
+                match @nc {
+                    Cons(it, nr) -> { nc <- nr; if (it.ciValue > 0.0) { nonZeroCount <- @nonZeroCount + 1 } },
+                    Nil -> (),
+                }
+            };
+            let gapRad = if (@nonZeroCount > 1) 0.036 else 0.0;
 
-            // Draw smooth anti-aliased donut ring or pie slices using SDF circles/segments (WebGL2 + Metal portable)
             let startAng = cell (0.0 - piVal * 0.5);
             let idx = cell 0;
             let ic = cell items;
@@ -797,35 +946,19 @@ pub def donutChart(items: List ChartItem, centerLabel: String, isDonut: Bool, he
                             let frac = it.ciValue / tot;
                             let sweep = frac * piVal * 2.0;
                             let col = chartToneColor(it.ciTone, @idx, th.isDark);
-                            let outR = if (@idx == hNow) r + 3.0 else r;
-                            if (isDonut) {
-                                let bandR = (outR - innerR) * 0.5;
-                                let midR = (innerR + outR) * 0.5;
-                                let segs = maxFloat(4.0, floatToInt(frac * 180.0 + 0.5) |> intToFloat) |> floatToInt;
-                                let k = cell 0;
-                                while (@k <= segs) {
-                                    let a = @startAng + (intToFloat(@k) / intToFloat(segs)) * sweep;
-                                    let px = cx + midR * cos(a);
-                                    let py = cy + midR * sin(a);
-                                    drawQuad(p, rect(px - bandR, py - bandR, bandR * 2.0, bandR * 2.0), col, transparent(), edgesZero(), bandR);
-                                    k <- @k + 1
-                                }
-                            } else {
-                                let segs = maxFloat(4.0, floatToInt(frac * 140.0 + 0.5) |> intToFloat) |> floatToInt;
-                                let k = cell 0;
-                                while (@k <= segs) {
-                                    let a = @startAng + (intToFloat(@k) / intToFloat(segs)) * sweep;
-                                    drawSegment(p, cx, cy, cx + outR * cos(a), cy + outR * sin(a), 2.6, col);
-                                    k <- @k + 1
-                                }
-                            };
-                            // Crisp 1.8px slice separator
-                            if (nItems > 1) {
-                                let sx1 = cx + innerR * cos(@startAng);
-                                let sy1 = cy + innerR * sin(@startAng);
-                                let sx2 = cx + (r + 4.0) * cos(@startAng);
-                                let sy2 = cy + (r + 4.0) * sin(@startAng);
-                                drawSegment(p, sx1, sy1, sx2, sy2, 1.8, th.surface)
+                            let outR = if (@idx == hNow) r + 3.5 else r;
+                            let effGap = minFloat(gapRad * 0.5, sweep * 0.25);
+                            let a0 = @startAng + effGap;
+                            let a1 = @startAng + sweep - effGap;
+                            if (a1 - a0 >= piVal * 1.999) {
+                                let mid = (a0 + a1) * 0.5;
+                                let p1 = arcSectorSvgPath(vbHalf, vbHalf, outR, innerR, a0, mid, isDonut);
+                                let p2 = arcSectorSvgPath(vbHalf, vbHalf, outR, innerR, mid, a1, isDonut);
+                                drawIcon(p, cx - vbHalf, cy - vbHalf, vbSize, 0.0, vbSize, iconFlagFill(), col, p1);
+                                drawIcon(p, cx - vbHalf, cy - vbHalf, vbSize, 0.0, vbSize, iconFlagFill(), col, p2)
+                            } else if (a1 > a0) {
+                                let spath = arcSectorSvgPath(vbHalf, vbHalf, outR, innerR, a0, a1, isDonut);
+                                drawIcon(p, cx - vbHalf, cy - vbHalf, vbSize, 0.0, vbSize, iconFlagFill(), col, spath)
                             };
                             startAng <- @startAng + sweep
                         };
@@ -835,11 +968,8 @@ pub def donutChart(items: List ChartItem, centerLabel: String, isDonut: Bool, he
                 }
             };
 
-            // Center cutout & label for Donut
             if (isDonut) {
-                drawDot(p, cx, cy, innerR, th.surface, transparent(), 0.0);
                 let ctrText = if (hNow >= 0 && hNow < nItems) {
-                    // Show hovered slice percent in center!
                     let cur = cell items;
                     let k = cell 0;
                     let pctStr = cell centerLabel;
@@ -860,13 +990,12 @@ pub def donutChart(items: List ChartItem, centerLabel: String, isDonut: Bool, he
                     centerLabel
                 };
                 if (strLen(ctrText) > 0) {
-                    let fCtr = fSans(13.0, 600);
-                    let cw = approxTextW(ctrText, 13.0);
-                    drawTextRun(p, cx - cw * 0.5, cy - 7.0, cw + 4.0, fCtr, th.ink, ctrText)
+                    let fCtr = fSans(13.5, 600);
+                    let cw = approxTextW(ctrText, 13.5);
+                    drawTextRun(p, cx - cw * 0.5, cy - 7.5, cw + 4.0, fCtr, th.ink, ctrText)
                 }
             };
 
-            // Right-side aligned legend
             let legX = cx + r + 26.0;
             let legRight = inner.x + inner.w - 14.0;
             if (legRight - legX > 60.0) {
@@ -895,6 +1024,32 @@ pub def donutChart(items: List ChartItem, centerLabel: String, isDonut: Bool, he
                         Nil -> (),
                     }
                 }
+            };
+
+            if (hNow >= 0 && hNow < nItems && tot > 0.0) {
+                let sCur = cell items;
+                let sIdx = cell 0;
+                let sAng = cell (0.0 - piVal * 0.5);
+                while (match @sCur { Nil -> false, _ -> true }) {
+                    match @sCur {
+                        Cons(it, sr) -> {
+                            sCur <- sr;
+                            let sw = if (it.ciValue > 0.0) (it.ciValue / tot) * piVal * 2.0 else 0.0;
+                            if (@sIdx == hNow) {
+                                let midA = @sAng + sw * 0.5;
+                                let midR = (innerR + r) * 0.5;
+                                let tx = cx + midR * cos(midA);
+                                let ty = cy + midR * sin(midA);
+                                let pct = intToStr(floatToInt((it.ciValue / tot) * 100.0 + 0.5)) + "%";
+                                let col = chartToneColor(it.ciTone, hNow, th.isDark);
+                                paintTooltip(p, inner, tx, ty, it.ciLabel, [("Share", pct, col), ("Value", fmtNum(it.ciValue), col)], th)
+                            };
+                            sAng <- @sAng + sw;
+                            sIdx <- @sIdx + 1
+                        },
+                        Nil -> (),
+                    }
+                }
             }
         }
     })
@@ -904,18 +1059,12 @@ pub def donutChart(items: List ChartItem, centerLabel: String, isDonut: Bool, he
         |> border(1.0, () -> theme().border)
         |> radius(8.0)
         |> onHover(entered -> if (!entered) { setHov(-1) })
-        |> onPointerMove((lx, ly) -> {
-            // Hit-test legend rows cleanly
-            let r = minFloat(62.0, minFloat(h * 0.40, @lastW * 0.22));
-            let legX = r * 2.0 + 42.0;
-            let startY = maxFloat(14.0, (h - intToFloat(nItems) * 22.0) * 0.5);
-            if (lx >= legX - 8.0 && ly >= startY && ly <= startY + intToFloat(nItems) * 22.0) {
-                let rowIdx = floatToInt((ly - startY) / 22.0);
-                setHov(if (rowIdx >= 0 && rowIdx < nItems) rowIdx else -1)
-            } else {
-                setHov(-1)
-            }
-        });
+        |> onPointerMove(handleDonutAt)
+        |> onDrag(
+            (sx, sy) -> scrubChartAt(chartView, sx, sy, handleDonutAt),
+            (_sx, _sy, curX, curY) -> scrubChartAt(chartView, curX, curY, handleDonutAt)
+        )
+        |> onDragCancel(() -> setHov(-1));
     chartView <- Some(v);
     v
 }
@@ -952,15 +1101,29 @@ pub def scatterChart(series: List ScatterSeries, xUnit: String, yUnit: String, h
             Nil -> (),
         }
     };
-    let xLo = if (@minX > @maxX) 0.0 else @minX;
-    let xSpan = maxFloat(1.0, (@maxX - xLo) * 1.12);
-    let yLo = if (@minY > @maxY) 0.0 else minFloat(0.0, @minY);
-    let ySpan = maxFloat(1.0, (@maxY - yLo) * 1.12);
-    let padL = 46.0;
-    let padR = 16.0;
-    let padT = 16.0;
-    let padB = 26.0;
-    let totalH = maxFloat(140.0, minFloat(340.0, heightPx)) + 26.0;
+    let rawMinX = if (@minX > @maxX) 0.0 else @minX;
+    let rawMaxX = if (@minX > @maxX) 10.0 else @maxX;
+    let rawSpanX = maxFloat(1.0, rawMaxX - rawMinX);
+    let xPad = rawSpanX * 0.08;
+    let xStep = niceTickStep(rawSpanX + xPad * 2.0, 4);
+    let xLo = floor((rawMinX - xPad) / xStep) * xStep;
+    let xHi = ceil((rawMaxX + xPad) / xStep) * xStep;
+    let xSpan = maxFloat(xStep, xHi - xLo);
+
+    let rawMinY = if (@minY > @maxY) 0.0 else minFloat(0.0, @minY);
+    let rawMaxY = if (@minY > @maxY) 10.0 else @maxY;
+    let rawSpanY = maxFloat(1.0, rawMaxY - rawMinY);
+    let yPad = rawSpanY * 0.08;
+    let yStep = niceTickStep(rawSpanY + yPad, 4);
+    let yLo = floor(rawMinY / yStep) * yStep;
+    let yHi = ceil((rawMaxY + yPad) / yStep) * yStep;
+    let ySpan = maxFloat(yStep, yHi - yLo);
+
+    let padL = 40.0;
+    let padR = 24.0;
+    let padT = 26.0;
+    let padB = 30.0;
+    let totalH = maxFloat(156.0, minFloat(340.0, heightPx)) + 28.0;
 
     let hovPt: Signal (Option (String, Float, Float, Color)) = signal(None);
     let lastRect: Cell Rect = cell rect(0.0, 0.0, 320.0, totalH);
@@ -968,6 +1131,56 @@ pub def scatterChart(series: List ScatterSeries, xUnit: String, yUnit: String, h
     let markChart = () -> match @chartView {
         Some(cv) -> markNodePaintDirty(cv.tree, cv.id),
         None -> (),
+    };
+    let handleScatterAt = (lx: Float, ly: Float) -> {
+        let r = @lastRect;
+        let plotW = maxFloat(40.0, r.w - padL - padR);
+        let plotH = maxFloat(40.0, r.h - padT - padB);
+        let bestDist = cell 784.0;
+        let best: Cell (Option (String, Float, Float, Color)) = cell None;
+        let th = theme();
+        let si = cell 0;
+        let sc = cell series;
+        while (match @sc { Nil -> false, _ -> true }) {
+            match @sc {
+                Cons(s, sr) -> {
+                    sc <- sr;
+                    let col = chartToneColor(s.ssTone, @si, th.isDark);
+                    let pc = cell s.ssPoints;
+                    while (match @pc { Nil -> false, _ -> true }) {
+                        match @pc {
+                            Cons(pt, pr) -> {
+                                pc <- pr;
+                                let px = padL + ((pt.spX - xLo) / xSpan) * plotW;
+                                let py = padT + plotH - ((pt.spY - yLo) / ySpan) * plotH;
+                                let dx = lx - px;
+                                let dy = ly - py;
+                                let d2 = dx * dx + dy * dy;
+                                if (d2 < @bestDist) {
+                                    bestDist <- d2;
+                                    let lbl = if (strLen(pt.spLabel) > 0) pt.spLabel else s.ssName;
+                                    best <- Some((lbl, pt.spX, pt.spY, col))
+                                }
+                            },
+                            Nil -> (),
+                        }
+                    };
+                    si <- @si + 1
+                },
+                Nil -> (),
+            }
+        };
+        let prev = peek(hovPt);
+        let next = @best;
+        let changed = match (prev, next) {
+            (None, None) -> false,
+            (Some((pl, px0, py0, _)), Some((nl, nx0, ny0, _))) -> pl != nl || px0 != nx0 || py0 != ny0,
+            _ -> true,
+        };
+        if (changed) {
+            hovPt := next;
+            markChart()
+        }
     };
 
     let v = canvas((p: Painter, inner: Rect) -> {
@@ -982,26 +1195,43 @@ pub def scatterChart(series: List ScatterSeries, xUnit: String, yUnit: String, h
             let fPt = fSans(10.0, 400);
 
             drawQuad(p, rect(plotX, plotY, plotW, plotH), transparent(), th.border, edgesAll(1.0), 0.0);
-            // 4 horizontal & vertical grid hairlines
-            let t = cell 0;
-            while (@t <= 4) {
-                let frac = intToFloat(@t) / 4.0;
+
+            if (strLen(yUnit) > 0) {
+                drawTextRun(p, plotX, inner.y + 7.0, 120.0, fTick, th.inkSubtle, yUnit)
+            };
+            let yVal = cell yLo;
+            let yGuard = cell 0;
+            while (@yVal <= yHi + yStep * 0.01 && @yGuard < 12) {
+                let frac = (@yVal - yLo) / ySpan;
                 let gy = plotY + plotH * (1.0 - frac);
-                if (@t > 0 && @t < 4) {
+                if (frac > 0.01 && frac < 0.99) {
                     drawLine(p, plotX, gy, plotX + plotW, gy, 1.0, th.border)
                 };
-                let yTxt = fmtCompact(yLo + ySpan * frac) + (if (@t == 4) yUnit else "");
+                let yTxt = fmtCompact(@yVal);
                 let yw = approxTextW(yTxt, 10.0);
-                drawTextRun(p, maxFloat(inner.x + 2.0, plotX - 6.0 - yw), gy - 6.0, yw + 4.0, fTick, th.inkSubtle, yTxt);
-
-                let gx = plotX + plotW * frac;
-                let xTxt = fmtCompact(xLo + xSpan * frac) + (if (@t == 4) xUnit else "");
-                let xw = approxTextW(xTxt, 10.0);
-                drawTextRun(p, gx - xw * 0.5, plotY + plotH + 7.0, xw + 4.0, fTick, th.inkSubtle, xTxt);
-                t <- @t + 1
+                drawTextRun(p, maxFloat(inner.x + 4.0, plotX - 7.0 - yw), gy - 6.0, yw + 4.0, fTick, th.inkSubtle, yTxt);
+                yVal <- @yVal + yStep;
+                yGuard <- @yGuard + 1
             };
 
-            // Points
+            let xVal = cell xLo;
+            let xGuard = cell 0;
+            while (@xVal <= xHi + xStep * 0.01 && @xGuard < 12) {
+                let frac = (@xVal - xLo) / xSpan;
+                let gx = plotX + plotW * frac;
+                let xTxt = fmtCompact(@xVal);
+                let xw = approxTextW(xTxt, 10.0);
+                let tx = clampFloat(inner.x + 4.0, inner.x + inner.w - 4.0 - xw, gx - xw * 0.5);
+                drawTextRun(p, tx, plotY + plotH + 7.0, xw + 4.0, fTick, th.inkSubtle, xTxt);
+                xVal <- @xVal + xStep;
+                xGuard <- @xGuard + 1
+            };
+            if (strLen(xUnit) > 0) {
+                let xuw = approxTextW(xUnit, 10.0);
+                drawTextRun(p, inner.x + inner.w - 14.0 - xuw, inner.y + 7.0, xuw + 6.0, fTick, th.inkSubtle, xUnit)
+            };
+
+            let placed: Vec Rect = vecNew();
             let si = cell 0;
             let sc = cell series;
             while (match @sc { Nil -> false, _ -> true }) {
@@ -1017,9 +1247,7 @@ pub def scatterChart(series: List ScatterSeries, xUnit: String, yUnit: String, h
                                     let px = plotX + ((pt.spX - xLo) / xSpan) * plotW;
                                     let py = plotY + plotH - ((pt.spY - yLo) / ySpan) * plotH;
                                     drawDot(p, px, py, 4.0, col, transparent(), 0.0);
-                                    if (strLen(pt.spLabel) > 0) {
-                                        drawTextRun(p, px + 6.0, py - 6.0, 90.0, fPt, th.inkMuted, pt.spLabel)
-                                    }
+                                    vecPush(placed, rect(px - 3.5, py - 3.5, 7.0, 7.0))
                                 },
                                 Nil -> (),
                             }
@@ -1030,12 +1258,68 @@ pub def scatterChart(series: List ScatterSeries, xUnit: String, yUnit: String, h
                 }
             };
 
-            // Hover nearest point highlight + tooltip
+            let sc2 = cell series;
+            while (match @sc2 { Nil -> false, _ -> true }) {
+                match @sc2 {
+                    Cons(s, sr) -> {
+                        sc2 <- sr;
+                        let pc2 = cell s.ssPoints;
+                        while (match @pc2 { Nil -> false, _ -> true }) {
+                            match @pc2 {
+                                Cons(pt, pr) -> {
+                                    pc2 <- pr;
+                                    if (strLen(pt.spLabel) > 0) {
+                                        let px = plotX + ((pt.spX - xLo) / xSpan) * plotW;
+                                        let py = plotY + plotH - ((pt.spY - yLo) / ySpan) * plotH;
+                                        let lw = approxTextW(pt.spLabel, 10.0) + 4.0;
+                                        let lh = 12.0;
+                                        let cands = [
+                                            rect(px + 8.0, py - 6.0, lw, lh),
+                                            rect(px - 8.0 - lw, py - 6.0, lw, lh),
+                                            rect(px - lw * 0.5, py - 19.0, lw, lh),
+                                            rect(px - lw * 0.5, py + 8.0, lw, lh),
+                                            rect(px + 7.0, py - 18.0, lw, lh),
+                                            rect(px - 7.0 - lw, py - 18.0, lw, lh),
+                                            rect(px + 7.0, py + 7.0, lw, lh),
+                                            rect(px - 7.0 - lw, py + 7.0, lw, lh),
+                                        ];
+                                        let picked: Cell (Option Rect) = cell None;
+                                        let cc = cell cands;
+                                        while (match @picked { Some(_) -> false, None -> match @cc { Nil -> false, _ -> true } }) {
+                                            match @cc {
+                                                Cons(cr, crest) -> {
+                                                    cc <- crest;
+                                                    let inBounds = cr.x >= plotX + 2.0 && cr.x + cr.w <= plotX + plotW - 2.0
+                                                        && cr.y >= plotY + 2.0 && cr.y + cr.h <= plotY + plotH - 2.0;
+                                                    if (inBounds && !(rectListHasOverlap(placed, cr, 1.5))) {
+                                                        picked <- Some(cr)
+                                                    }
+                                                },
+                                                Nil -> (),
+                                            }
+                                        };
+                                        match @picked {
+                                            Some(rLbl) -> {
+                                                vecPush(placed, rLbl);
+                                                drawTextRun(p, rLbl.x, rLbl.y, rLbl.w + 2.0, fPt, th.inkMuted, pt.spLabel)
+                                            },
+                                            None -> (),
+                                        }
+                                    }
+                                },
+                                Nil -> (),
+                            }
+                        }
+                    },
+                    Nil -> (),
+                }
+            };
+
             match peek(hovPt) {
                 Some((lbl, vx, vy, col)) -> {
                     let px = plotX + ((vx - xLo) / xSpan) * plotW;
                     let py = plotY + plotH - ((vy - yLo) / ySpan) * plotH;
-                    drawDot(p, px, py, 6.0, transparent(), col, 1.5);
+                    drawDot(p, px, py, 6.5, transparent(), col, 1.5);
                     let hdr = if (strLen(lbl) > 0) lbl else "Point";
                     paintTooltip(
                         p,
@@ -1057,47 +1341,12 @@ pub def scatterChart(series: List ScatterSeries, xUnit: String, yUnit: String, h
         |> border(1.0, () -> theme().border)
         |> radius(8.0)
         |> onHover(entered -> if (!entered) { hovPt := None; markChart() })
-        |> onPointerMove((lx, ly) -> {
-            let r = @lastRect;
-            let plotW = maxFloat(40.0, r.w - padL - padR);
-            let plotH = maxFloat(40.0, r.h - padT - padB);
-            let bestDist = cell 400.0; // 20px radius squared
-            let best: Cell (Option (String, Float, Float, Color)) = cell None;
-            let th = theme();
-            let si = cell 0;
-            let sc = cell series;
-            while (match @sc { Nil -> false, _ -> true }) {
-                match @sc {
-                    Cons(s, sr) -> {
-                        sc <- sr;
-                        let col = chartToneColor(s.ssTone, @si, th.isDark);
-                        let pc = cell s.ssPoints;
-                        while (match @pc { Nil -> false, _ -> true }) {
-                            match @pc {
-                                Cons(pt, pr) -> {
-                                    pc <- pr;
-                                    let px = padL + ((pt.spX - xLo) / xSpan) * plotW;
-                                    let py = padT + plotH - ((pt.spY - yLo) / ySpan) * plotH;
-                                    let dx = lx - px;
-                                    let dy = ly - py;
-                                    let d2 = dx * dx + dy * dy;
-                                    if (d2 < @bestDist) {
-                                        bestDist <- d2;
-                                        let lbl = if (strLen(pt.spLabel) > 0) pt.spLabel else s.ssName;
-                                        best <- Some((lbl, pt.spX, pt.spY, col))
-                                    }
-                                },
-                                Nil -> (),
-                            }
-                        };
-                        si <- @si + 1
-                    },
-                    Nil -> (),
-                }
-            };
-            hovPt := @best;
-            markChart()
-        });
+        |> onPointerMove(handleScatterAt)
+        |> onDrag(
+            (sx, sy) -> scrubChartAt(chartView, sx, sy, handleScatterAt),
+            (_sx, _sy, curX, curY) -> scrubChartAt(chartView, curX, curY, handleScatterAt)
+        )
+        |> onDragCancel(() -> { hovPt := None; markChart() });
     chartView <- Some(v);
     v
 }
